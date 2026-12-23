@@ -642,7 +642,6 @@ async function getStreams(tmdbId, mediaType, season, episode) {
     var maxTopics = optInt(cfg.maxTopics, 3, 1, 6);
     var maxDirect = optInt(cfg.maxDirect, 4, 1, 12);
     var maxStreams = optInt(cfg.maxStreams, 40, 5, 100);
-    var newDays = optInt(cfg.newDays, 21, 0, 90);
 
     var meta = await tmdbMeta(tmdbId, mediaType);
     if (!meta || !meta.title) {
@@ -707,11 +706,6 @@ async function getStreams(tmdbId, mediaType, season, episode) {
         var hdr = hdrOf(blend);
         var flags = extraFlagsOf(blend);
         var langs = languageOf(blend);
-        var isNew = !!(
-          newDays > 0 &&
-          topics[i].date &&
-          topics[i].date > now() - newDays * 86400000
-        );
         var stype = fileKind(releaseName, file.url);
         var fileName = releaseName;
         if (!fileName || fileName.length < 3) fileName = meta.title || "1tamilmv";
@@ -728,11 +722,12 @@ async function getStreams(tmdbId, mediaType, season, episode) {
         if (size) extra.push(size);
 
         var dTitle = streamTitle(meta, mediaType, season, episode, quality, extra);
-        if (isNew) dTitle = dTitle.replace(" • ", " • NEW • ");
+        // The file name holds the full release words that the site shows.
+        if (releaseName && dTitle.indexOf(releaseName) < 0) dTitle += " • " + releaseName;
         dTitle += " • DDL";
 
         streams.push({
-          name: "1TamilMV Direct • " + quality + (isNew ? " • NEW" : ""),
+          name: "1TamilMV Direct • " + quality,
           title: dTitle,
           url: file.url,
           quality: quality,
@@ -801,19 +796,6 @@ function onSettings() {
         { label: "2", value: "2" },
         { label: "3", value: "3" },
         { label: "5 (slow)", value: "5" },
-      ],
-    },
-    {
-      type: "select",
-      key: "newDays",
-      label: "Mark as NEW for (days)",
-      defaultValue: "21",
-      options: [
-        { label: "Off", value: "0" },
-        { label: "7 days", value: "7" },
-        { label: "14 days", value: "14" },
-        { label: "21 days", value: "21" },
-        { label: "30 days", value: "30" },
       ],
     },
     { type: "text", key: "tmdbKey", label: "TMDB API key (optional)", placeholder: "leave empty to use the app key" },

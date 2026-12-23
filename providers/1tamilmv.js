@@ -220,20 +220,6 @@ function buildMagnet(hash, name) {
 
 /* ------------------------------------------------------------------ http */
 
-async function getHtml(url) {
-  try {
-    var res = await fetch(url, {
-      headers: { "User-Agent": USER_AGENT, Accept: "text/html,*/*" },
-      redirect: "follow",
-    });
-    if (!res || res.status === 0 || !res.ok) return null;
-    var text = await res.text();
-    return text && text.length > 1000 ? text : null;
-  } catch (e) {
-    return null;
-  }
-}
-
 async function getJson(url) {
   try {
     var res = await fetch(url, {
@@ -304,109 +290,6 @@ async function imdbByTitle(meta) {
   return best;
 }
 
-/* ------------------------------------------------------ new since site */
-
-// Torrentio returns no upload date. The site topic titles and dates give it,
-// so a stream is marked NEW when the matching topic is recent.
-// One mirror only: on a TV each fetch can block for up to 30 s, and the
-// plugin gets 60 s in total. A long list here can make the provider time out.
-var SITE_MIRRORS = ["https://www.1tamilmv.de"];
-
-function norm(s) {
-  return String(s || "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-var STOP = { the: 1, and: 1, with: 1, for: 1, from: 1, movie: 1, www: 1, tamilmv: 1, www1tamilmv: 1 };
-
-function tokensOf(s) {
-  var parts = norm(s).split(" ");
-  var out = [];
-  for (var i = 0; i < parts.length; i++) {
-    var w = parts[i];
-    if (w.length < 3 || STOP[w]) continue;
-    if (out.indexOf(w) < 0) out.push(w);
-  }
-  return out;
-}
-
-function siteSearchUrl(domain, query) {
-  return domain + "/index.php?/search/&q=" + encodeURIComponent(query) + "&quick=1&search_and_or=and&sortby=newest";
-}
-
-function parseSiteTopics(html, domain) {
-  var items = [];
-  var re = /<h2[^>]*>([\s\S]*?)<\/h2>/gi;
-  var m;
-  while ((m = re.exec(html))) {
-    var am = /<a\b([^>]*)>([\s\S]*?)<\/a>/i.exec(m[1]);
-    if (!am) continue;
-    var href = firstMatch(/href\s*=\s*"([^"]*)"/i, am[1]) || firstMatch(/href\s*=\s*'([^']*)'/i, am[1]);
-    if (!href || href.indexOf("/forums/topic/") < 0) continue;
-    var title = String(am[2])
-      .replace(/<[^>]*>/g, " ")
-      .replace(/&amp;/g, "&")
-      .replace(/\s+/g, " ")
-      .trim();
-    if (!title) continue;
-    var around = html.slice(m.index, m.index + 2500);
-    var stamp =
-      firstMatch(/<time[^>]*datetime="([^"]+)"/i, around) ||
-      firstMatch(/<time[^>]*datetime='([^']+)'/i, around);
-    var when = stamp ? Date.parse(stamp) : NaN;
-    items.push({ title: title, date: isNaN(when) ? 0 : when, tokens: tokensOf(title) });
-  }
-  return items;
-}
-
-var TOPIC_CACHE = {};
-
-async function siteTopics(meta) {
-  if (!meta || !meta.title) return [];
-  var query = '"' + meta.title + '"' + (meta.year ? " " + meta.year : "");
-  var hit = TOPIC_CACHE[query];
-  if (hit && Date.now() - hit.at < 600000) return hit.items;
-  try {
-    for (var i = 0; i < SITE_MIRRORS.length; i++) {
-      if (budgetLeft() < 12000) return [];
-      var page = await getHtml(siteSearchUrl(SITE_MIRRORS[i], query));
-      if (!page) continue;
-      var items = parseSiteTopics(page, SITE_MIRRORS[i]);
-      if (items.length) {
-        TOPIC_CACHE[query] = { at: Date.now(), items: items };
-        return items;
-      }
-    }
-  } catch (e) {
-    log("site date lookup failed:", e && e.message ? e.message : String(e));
-  }
-  return [];
-}
-
-// Share of the release words that the topic title also has.
-function topicMatch(releaseTokens, topic) {
-  var shared = 0;
-  for (var i = 0; i < releaseTokens.length && i < 14; i++) {
-    if (topic.tokens.indexOf(releaseTokens[i]) >= 0) shared++;
-  }
-  return shared;
-}
-
-function isNewRelease(blend, topics, days) {
-  if (!days || !topics || !topics.length) return false;
-  var mine = tokensOf(blend);
-  if (mine.length < 2) return false;
-  var cut = Date.now() - days * 86400000;
-  for (var i = 0; i < topics.length; i++) {
-    if (!topics[i].date || topics[i].date < cut) continue;
-    if (topicMatch(mine, topics[i]) >= 3) return true;
-  }
-  return false;
-}
-
 /* ----------------------------------------------------------- build stream */
 
 function releaseOf(s) {
@@ -424,7 +307,6 @@ async function getStreams(tmdbId, mediaType, season, episode) {
     START = Date.now();
     var cfg = settings();
     var maxStreams = optInt(cfg.maxStreams, 25, 5, 60);
-    var newDays = optInt(cfg.newDays, 21, 0, 90);
 
     var meta = await tmdbMeta(tmdbId, mediaType);
     if (meta && !meta.imdb) {
@@ -439,10 +321,6 @@ async function getStreams(tmdbId, mediaType, season, episode) {
     var path = meta.tv
       ? "series/" + meta.imdb + ":" + (parseInt(season, 10) || 1) + ":" + (parseInt(episode, 10) || 1)
       : "movie/" + meta.imdb;
-    // Start the site date lookup at the same time as the torrent lookup, so
-    // the extra request does not add to the total time.
-    var siteP = newDays > 0 ? siteTopics(meta) : Promise.resolve([]);
-
     var data = await getJson(TORRENTIO + "/stream/" + path + ".json");
     if (!data || !data.streams || !data.streams.length) {
       log("no torrents for", meta.imdb);
@@ -451,9 +329,6 @@ async function getStreams(tmdbId, mediaType, season, episode) {
 
     var episodeText = meta.tv ? "S" + pad2(season || 1) + "E" + pad2(episode || 1) : "";
     var baseTitle = meta.title + (meta.tv ? " " + episodeText : meta.year ? " (" + meta.year + ")" : "");
-
-    var topics = await siteP;
-    if (newDays > 0 && !topics.length) log("site dates not available, no NEW marks");
 
     var streams = [];
     var used = {};
@@ -472,7 +347,7 @@ async function getStreams(tmdbId, mediaType, season, episode) {
       var fileName = String(hints.filename || "").trim();
       if (fileName) blend += " " + fileName;
 
-      var quality = qualityOf(rel.tags + " " + rel.release) || qualityOf(rel.tags + " " + rel.release);
+      var quality = qualityOf(rel.tags + " " + rel.release);
       if (!quality) quality = "HD";
       var source = sourceOf(blend);
       var codec = codecOf(blend);
@@ -481,14 +356,16 @@ async function getStreams(tmdbId, mediaType, season, episode) {
       var hdr = hdrOf(blend);
       var langs = languageOf(blend, rel.flags);
       var flags = extraFlagsOf(blend);
-      var isNew = isNewRelease(blend, topics, newDays);
       var size = sizeOf(s.title) || sizeOf(rel.tags);
       var seeds = parseInt(firstMatch(/👤\s*(\d+)/, String(s.title || "")), 10);
       if (isNaN(seeds) || seeds < 0) seeds = 0;
       var indexer = firstMatch(/⚙️\s*([^\n]+)/, String(s.title || "")).trim();
 
+      // The file name holds the full release words that the site shows.
+      // Keep it in the title, so Nuvio shows the release and its badges.
+      var detail = fileName || rel.release || "";
       var titleBits = [baseTitle];
-      if (isNew) titleBits.push("NEW");
+      if (detail && detail !== baseTitle) titleBits.push(detail);
       if (source) titleBits.push(source);
       if (codec) titleBits.push(codec);
       if (audio) titleBits.push(audio + (channels ? " " + channels : ""));
@@ -500,7 +377,6 @@ async function getStreams(tmdbId, mediaType, season, episode) {
       if (indexer) titleBits.push(indexer);
 
       var nameBits = ["1TamilMV", quality];
-      if (isNew) nameBits.push("NEW");
       if (seeds) nameBits.push("👤 " + seeds);
 
       var binge = ["1tamilmv", quality, source, codec, audio, channels].filter(Boolean).join("|");
@@ -554,19 +430,6 @@ function onSettings() {
         { label: "10", value: "10" },
         { label: "25", value: "25" },
         { label: "40", value: "40" },
-      ],
-    },
-    {
-      type: "select",
-      key: "newDays",
-      label: "Mark as NEW for (days)",
-      defaultValue: "21",
-      options: [
-        { label: "Off", value: "0" },
-        { label: "7 days", value: "7" },
-        { label: "14 days", value: "14" },
-        { label: "21 days", value: "21" },
-        { label: "30 days", value: "30" },
       ],
     },
     { type: "text", key: "tmdbKey", label: "TMDB API key (optional)", placeholder: "leave empty to use the app key" },

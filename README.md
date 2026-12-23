@@ -74,12 +74,16 @@ Direct provider:
 | Topic pages to read | 3 | More pages give more files, take longer |
 | TMDB API key | empty | Leave empty to use the app key |
 
-## Badges and the NEW mark
+## Badges and stream text
 
 Nuvio badge packs read the words in a stream and draw a picture for each word
 they know. The provider does not draw anything. It only puts the right words in
 `name`, `title` and `behaviorHints.filename`. This works with the badge sets
 from `nuvio-badge-kit` and `Elite-Badges`.
+
+Each stream also keeps the full file name from the site in its `title`, next to
+the parsed words. The title shows the film or episode, the file name, the
+source, the codec, the audio, the size, the seeds and the indexer.
 
 Word pairs used (provider text on the left, badge on the right):
 
@@ -95,14 +99,6 @@ Word pairs used (provider text on the left, badge on the right):
 | Language | `Tamil`, `Telugu`, `Hindi`, `Malayalam`, `Kannada`, `English`, `Multi` |
 | Link type | `DDL` (direct link stream) |
 | Size and seeds | `7.4 GB`, `23 seeds` (text, no badge image) |
-
-**NEW** is plain text, not a badge. A stream shows `NEW` when the site topic for
-that release is recent:
-
-- both providers read the topic date from the 1tamilmv.de search page;
-- the torrent provider matches the release words of the magnet to the topic title;
-- the setting **Mark as NEW for (days)** sets the window, default 21 days; `Off`
-turns it off.
 
 If a badge set shows no picture for a word, the set has no badge for it. The
 word still shows as text.
