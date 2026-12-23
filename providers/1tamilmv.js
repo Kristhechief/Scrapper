@@ -308,7 +308,9 @@ async function imdbByTitle(meta) {
 
 // Torrentio returns no upload date. The site topic titles and dates give it,
 // so a stream is marked NEW when the matching topic is recent.
-var SITE_MIRRORS = ["https://www.1tamilmv.de", "https://www.1tamilmv.fr", "https://www.1tamilmv.ing"];
+// One mirror only: on a TV each fetch can block for up to 30 s, and the
+// plugin gets 60 s in total. A long list here can make the provider time out.
+var SITE_MIRRORS = ["https://www.1tamilmv.de"];
 
 function norm(s) {
   return String(s || "")
@@ -360,15 +362,26 @@ function parseSiteTopics(html, domain) {
   return items;
 }
 
+var TOPIC_CACHE = {};
+
 async function siteTopics(meta) {
   if (!meta || !meta.title) return [];
   var query = '"' + meta.title + '"' + (meta.year ? " " + meta.year : "");
-  for (var i = 0; i < SITE_MIRRORS.length; i++) {
-    if (budgetLeft() < 14000) return [];
-    var page = await getHtml(siteSearchUrl(SITE_MIRRORS[i], query));
-    if (!page) continue;
-    var items = parseSiteTopics(page, SITE_MIRRORS[i]);
-    if (items.length) return items;
+  var hit = TOPIC_CACHE[query];
+  if (hit && Date.now() - hit.at < 600000) return hit.items;
+  try {
+    for (var i = 0; i < SITE_MIRRORS.length; i++) {
+      if (budgetLeft() < 12000) return [];
+      var page = await getHtml(siteSearchUrl(SITE_MIRRORS[i], query));
+      if (!page) continue;
+      var items = parseSiteTopics(page, SITE_MIRRORS[i]);
+      if (items.length) {
+        TOPIC_CACHE[query] = { at: Date.now(), items: items };
+        return items;
+      }
+    }
+  } catch (e) {
+    log("site date lookup failed:", e && e.message ? e.message : String(e));
   }
   return [];
 }
@@ -426,6 +439,10 @@ async function getStreams(tmdbId, mediaType, season, episode) {
     var path = meta.tv
       ? "series/" + meta.imdb + ":" + (parseInt(season, 10) || 1) + ":" + (parseInt(episode, 10) || 1)
       : "movie/" + meta.imdb;
+    // Start the site date lookup at the same time as the torrent lookup, so
+    // the extra request does not add to the total time.
+    var siteP = newDays > 0 ? siteTopics(meta) : Promise.resolve([]);
+
     var data = await getJson(TORRENTIO + "/stream/" + path + ".json");
     if (!data || !data.streams || !data.streams.length) {
       log("no torrents for", meta.imdb);
@@ -435,11 +452,8 @@ async function getStreams(tmdbId, mediaType, season, episode) {
     var episodeText = meta.tv ? "S" + pad2(season || 1) + "E" + pad2(episode || 1) : "";
     var baseTitle = meta.title + (meta.tv ? " " + episodeText : meta.year ? " (" + meta.year + ")" : "");
 
-    var topics = [];
-    if (newDays > 0) {
-      topics = await siteTopics(meta);
-      if (!topics.length) log("site dates not available, no NEW marks");
-    }
+    var topics = await siteP;
+    if (newDays > 0 && !topics.length) log("site dates not available, no NEW marks");
 
     var streams = [];
     var used = {};
