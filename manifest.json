@@ -1,0 +1,22 @@
+{
+  "name": "1TamilMV",
+  "version": "1.0.0",
+  "description": "Torrent and direct-download links from 1tamilmv.de",
+  "author": "Freebuff",
+  "scrapers": [
+    {
+      "id": "1tamilmv",
+      "name": "1TamilMV",
+      "description": "Tamil / Telugu / Hindi / Malayalam / Kannada movies and series - magnets, torrents and direct links",
+      "version": "1.0.0",
+      "author": "Freebuff",
+      "supportedTypes": ["movie", "tv"],
+      "filename": "providers/1tamilmv.js",
+      "enabled": true,
+      "hasSettings": true,
+      "formats": ["mkv", "mp4", "torrent"],
+      "logo": "https://www.google.com/s2/favicons?domain=1tamilmv.de&sz=128",
+      "contentLanguage": ["ta", "te", "hi", "ml", "kn", "en"]
+    }
+  ]
+}
