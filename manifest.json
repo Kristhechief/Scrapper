@@ -1,14 +1,14 @@
 {
   "name": "1TamilMV",
-  "version": "1.0.0",
-  "description": "Torrent and direct-download links from 1tamilmv.de",
+  "version": "1.1.0",
+  "description": "Tamil, Telugu, Hindi, Malayalam and Kannada movies and series: magnets, torrent files and direct links",
   "author": "Freebuff",
   "scrapers": [
     {
       "id": "1tamilmv",
       "name": "1TamilMV",
-      "description": "Tamil / Telugu / Hindi / Malayalam / Kannada movies and series - magnets, torrents and direct links",
-      "version": "1.0.0",
+      "description": "Links from 1tamilmv.de - magnet links, .torrent files and direct .mkv streams",
+      "version": "1.1.0",
       "author": "Freebuff",
       "supportedTypes": ["movie", "tv"],
       "filename": "providers/1tamilmv.js",
@@ -17,6 +17,20 @@
       "formats": ["mkv", "mp4", "torrent"],
       "logo": "https://www.google.com/s2/favicons?domain=1tamilmv.de&sz=128",
       "contentLanguage": ["ta", "te", "hi", "ml", "kn", "en"]
+    },
+    {
+      "id": "torrent-search",
+      "name": "Torrent Search",
+      "description": "Magnet links for any movie or episode, played by the Nuvio P2P engine or a debrid service",
+      "version": "1.0.0",
+      "author": "Freebuff",
+      "supportedTypes": ["movie", "tv"],
+      "filename": "providers/torrents.js",
+      "enabled": true,
+      "hasSettings": true,
+      "formats": ["mkv", "mp4", "torrent"],
+      "logo": "https://www.google.com/s2/favicons?domain=torrentio.strem.fun&sz=128",
+      "contentLanguage": ["en", "hi", "ta", "te", "ml", "kn"]
     }
   ]
 }

@@ -1,87 +1,98 @@
-# 1TamilMV plugin for Nuvio
+# Nuvio plugins by Kristhechief
 
-A local scraper for [Nuvio](https://nuvio.wiki) that gets streams from **1tamilmv.de**.
+Two providers for [Nuvio](https://nuvio.wiki). Both return magnets that the Nuvio
+P2P engine can play, plus direct links where the source has them.
 
-It gives two kinds of stream for a movie or an episode:
-
-* **Torrent links** – the magnet link and the info hash of every file on the topic page.
-* **Direct links** – the "DIRECT LINK" button on the topic page, followed through its
-  short-link gate to the real `.mkv` file on the CDN.
-* **Torrent files** – fallback only. When a topic has no magnet and no working direct
-  link, the scraper returns the `.torrent` attachment link instead.
+| Provider | Source | Gives |
+| --- | --- | --- |
+| **1TamilMV** | 1tamilmv.de | Magnet links, direct `.mkv` links, `.torrent` files as fallback |
+| **Torrent Search** | Torrentio | Magnet links for any movie or episode |
 
 ## Files
 
 ```
-manifest.json          repository manifest (the URL you give Nuvio)
-providers/1tamilmv.js  the scraper
-test/local.js          small Node test runner (development only)
+manifest.json            repository manifest (the URL you give Nuvio)
+providers/1tamilmv.js    the 1TamilMV scraper
+providers/torrents.js    the torrent scraper
+test/local.js            local runner that copies the Nuvio sandbox
 ```
 
 ## Install
 
 1. Put this folder in a public GitHub repository.
 2. Open Nuvio → **Settings → Content & Discovery → Plugins**.
-3. Choose **Add Repository** and paste the raw manifest URL, for example:
-   `https://raw.githubusercontent.com/<user>/<repo>/main/manifest.json`
-4. Enable the **1TamilMV** provider in the list. Adding the repository alone does not
-   turn the provider on.
-5. Open a title and look for `1TamilMV` and `1TamilMV Direct` in the source list.
+3. Choose **Add Repository** and paste the raw manifest URL, for example
+   `https://raw.githubusercontent.com/Kristhechief/1tamilmv/main/manifest.json`.
+4. Enable each provider you want. Adding the repository alone does not turn a
+   provider on.
+5. For torrent results, turn on **P2P** in Nuvio, or add a debrid key.
 
 Only side-loaded Nuvio builds run plugins. Store builds have plugins turned off.
 
-## How it finds a title
+## Why the old version showed no sources
 
-1. Reads the title and year from TMDB with the id that Nuvio passes in.
-2. Searches 1tamilmv.de with `"title" year`, then `"title"`, then `title year`.
-3. Keeps topics whose title contains the title text and the year (±1).
-   For TV it also checks the season number (`S01`, `Season 1`, `S01–S08` packs).
-   Teasers, trailers, audio launches and Video Songs topics are dropped.
-4. Reads up to 3 topic pages that contain links, then resolves the direct links.
+Nuvio runs a provider inside QuickJS and wraps the file in a function. It then
+looks for `getStreams` on `module.exports` and on `globalThis`. The old file only
+set `module.exports`. When the sandbox has no `module`, the app found no function
+and showed 0 sources. Both files now set `globalThis.getStreams`.
 
-## Settings
+Other rules both files obey:
+
+* no `require`, no `Buffer`, no `setTimeout` (the TV build has no timers)
+* `fetch` only, then regex parsing (no cheerio)
+* `getStreams` never throws; it returns `[]` on any error
+* a 35 s budget inside the app's 60 s limit
+* `title` holds the year for a movie and `SxxExx` for an episode, so Nuvio can
+  score the stream
+
+## 1TamilMV settings
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | Site domain | `1tamilmv.de` | Mirror to use |
-| Show torrent links | on | Add magnet + info hash results |
-| Show direct links | on | Add resolved `.mkv` results |
-| Direct links to resolve | 4 | More links give more streams but take longer |
-| Topic pages to read | 3 | More pages give more files but take longer |
+| Show magnet links | on | Magnet + info hash results |
+| Show direct stream links | on | Resolved `.mkv` results |
+| Direct links to resolve | 2 | More links give more streams, take longer |
+| Topic pages to read | 2 | More pages give more files, take longer |
 | TMDB API key | empty | Leave empty to use the app key |
 
-Nuvio stops a plugin after 60 s. The scraper keeps a 45 s budget and stops early, so it
-returns partial results instead of nothing.
+## Torrent Search settings
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| Maximum results | 25 | Cap on returned magnets |
+| TMDB API key | empty | Leave empty to use the app key |
 
 ## Limits to know
 
-* Torrent results need a player or a debrid service that can take a magnet link.
-  Nuvio plays the direct `.mkv` streams itself.
-* Some topics only hold third-party short links (`manalinks.in`, `gplinks.co`,
-  `linksly.co`, `shrinki.cc`, Google Drive). Those show no stream: the link gate needs a
-  browser and a Cloudflare check that the plugin sandbox cannot pass. Such topics also
-  carry no `.torrent` attachment, so the fallback gives nothing for them.
-* A `.torrent` fallback stream is a file URL, not a magnet. Nuvio must send it to a
-  torrent client that accepts a `.torrent` file link.
-* The CDN link has an expiry token. Nuvio asks for a source each time you play, so the
-  token is fresh.
-* A direct `.mkv` can be many GB. Playback depends on a fast link and a player that
-  can seek in a large file.
+* A torrent stream needs Nuvio P2P or a debrid service. The direct 1TamilMV
+  `.mkv` links play in the normal player.
+* Some 1TamilMV topics hold only third-party short links (`gplinks.co`,
+  `manalinks.in`, `shrinki.cc`, Google Drive). Those gates need a browser and a
+  Cloudflare check that the sandbox cannot pass. Such topics also carry no
+  `.torrent` attachment, so the fallback gives nothing for them.
+* A `.torrent` fallback stream is a file URL, not a magnet. Nuvio must pass it to
+  a client that accepts a `.torrent` file link.
+* The 1TamilMV CDN link has an expiry token. Nuvio asks for a source each time
+  you play, so the token is fresh.
+* Torrent Search reads a public API. If that API is down, the provider returns
+  nothing and the 1TamilMV provider still works.
 
 ## Test
 
 ```
-npm install cheerio
-node test/local.js 937020 movie
-node test/local.js 343170 tv 1 1
+node test/local.js providers/1tamilmv.js 937020 movie
+node test/local.js providers/1tamilmv.js 343170 tv 1 1
+node test/local.js providers/torrents.js 157336 movie
 ```
 
-The runner supplies a global `fetch` and `cheerio`, so `providers/1tamilmv.js` runs in
-Node almost unchanged. The code stays inside the part of cheerio that the Nuvio
-sandbox provides: `load`, selection by tag or class, `.each`, `.text` and `.attr`.
+The runner wraps the file in a function, gives it no `module`, no `require` and
+no timers, then calls `getStreams`. That is close to the Nuvio sandbox. If the
+runner prints `getStreams is not exported on globalThis`, Nuvio would show 0
+sources for that file.
 
 ## Disclaimer
 
-This plugin only reads pages that the site already serves in public. It does not host
-or upload anything. You are responsible for what you download and for the laws where
-you live.
+These providers only read pages and APIs that are already public. They do not
+host or upload anything. You are responsible for what you download and for the
+laws where you live.
