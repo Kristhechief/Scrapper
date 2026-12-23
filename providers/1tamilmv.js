@@ -413,7 +413,9 @@ function parseTopic(html) {
 
     if (/attachment\.php/i.test(href) && /torrent/i.test(node.attr("data-fileext") || "")) {
       if (current && !current.torrent) current.torrent = href;
-      else if (!current) pending.torrent = href;
+      else if (current && current.torrent) pending.torrent = href;
+      else pending.torrent = href;
+      if (!pending.label) pending.label = node.text().replace(/\s+/g, " ").trim();
       return;
     }
 
@@ -424,12 +426,26 @@ function parseTopic(html) {
     }
   });
 
+  // Attachment or short link with no magnet above it: keep it as its own group.
+  if (pending.torrent || pending.direct) {
+    groups.push({ magnet: "", torrent: pending.torrent, direct: pending.direct, label: pending.label });
+    pending = { torrent: "", direct: "", label: "" };
+  }
+
   // Drop groups with nothing usable.
   var out = [];
   for (var g = 0; g < groups.length; g++) {
-    if (groups[g].magnet || groups[g].direct) out.push(groups[g]);
+    if (groups[g].magnet || groups[g].direct || groups[g].torrent) out.push(groups[g]);
   }
   return out;
+}
+
+function absoluteUrl(url, domain) {
+  var s = unescapeHtml(url || "");
+  if (!s) return "";
+  if (/^https?:\/\//i.test(s)) return s;
+  if (s.charAt(0) === "/") return domain + s;
+  return domain + "/" + s;
 }
 
 var SKIP_HOST_RE = /(t\.me|telegram|facebook|twitter|x\.com|reddit|linkedin|pinterest|whatsapp|instagram|google|gstatic|fonts|youtube|invisioncommunity|ipbmafia|streamdady|postimg|imgur|1tamilmv)/i;
@@ -545,7 +561,7 @@ async function getStreams(tmdbId, mediaType, season, episode) {
   log("topics:", topics.length, topics.map(function (t) { return t.score + ":" + t.title.slice(0, 40); }).join(" | "));
 
   var streams = [];
-  var directLinks = [];
+  var resolved = 0;
   var usedHash = {};
   var usedUrl = {};
 
@@ -564,6 +580,11 @@ async function getStreams(tmdbId, mediaType, season, episode) {
       continue;
     }
     topicsWithLinks++;
+
+    var magnetCount = 0;
+    var resolvedHere = 0;
+    var attachments = [];
+
     for (var g = 0; g < groups.length; g++) {
       var grp = groups[g];
       var label = grp.label || "";
@@ -576,6 +597,7 @@ async function getStreams(tmdbId, mediaType, season, episode) {
         var hash = infoHashOf(grp.magnet);
         if (hash && !usedHash[hash]) {
           usedHash[hash] = true;
+          magnetCount++;
           streams.push({
             name: "1TamilMV",
             title: [quality, size, langLabel(langs)].filter(Boolean).join(" • "),
@@ -594,49 +616,72 @@ async function getStreams(tmdbId, mediaType, season, episode) {
         }
       }
 
-      if (withDirect && grp.direct) {
-        directLinks.push({
-          url: grp.direct,
+      // Keep the .torrent file in reserve for topics with no magnet and no working direct link.
+      if (grp.torrent) {
+        attachments.push({
+          url: absoluteUrl(grp.torrent, domain),
           quality: quality,
           size: size,
           langs: langs,
           name: baseName,
         });
       }
+
+      if (withDirect && grp.direct && maxDirect > 0 && resolved < maxDirect && budgetLeft() > 10000) {
+        var file = await resolveDirect(grp.direct);
+        if (file && file.url && !usedUrl[file.url]) {
+          usedUrl[file.url] = true;
+          resolved++;
+          resolvedHere++;
+          var stype = fileKind(baseName, file.url);
+          streams.push({
+            name: "1TamilMV Direct",
+            title: [quality, size, langLabel(langs)].filter(Boolean).join(" • "),
+            url: file.url,
+            quality: quality,
+            size: size,
+            language: langs[0] || "",
+            type: stype,
+            provider: "1TamilMV",
+            headers: {
+              "User-Agent": USER_AGENT,
+              Referer: file.referer || domain + "/",
+            },
+            behaviorHints: {
+              filename: (baseName || "video") + "." + stype,
+              bingeGroup: "1tamilmv-direct",
+            },
+          });
+        }
+      }
+    }
+
+    // Fallback: no magnet and no direct link worked, so return the .torrent attachment.
+    if (!magnetCount && !resolvedHere && attachments.length && streams.length < maxStreams) {
+      for (var a = 0; a < attachments.length; a++) {
+        var att = attachments[a];
+        if (usedUrl[att.url]) continue;
+        usedUrl[att.url] = true;
+        streams.push({
+          name: "1TamilMV Torrent",
+          title: [att.quality, att.size, langLabel(att.langs), "torrent file"].filter(Boolean).join(" • "),
+          url: att.url,
+          quality: att.quality,
+          size: att.size,
+          language: (att.langs && att.langs[0]) || "",
+          type: "torrent",
+          provider: "1TamilMV",
+          behaviorHints: {
+            filename: (att.name || "video") + ".mkv",
+            bingeGroup: "1tamilmv-torrent-file",
+          },
+        });
+        log("torrent attachment fallback:", att.url.slice(0, 100));
+      }
     }
   }
 
-  if (withDirect && directLinks.length && maxDirect > 0) {
-    var resolved = 0;
-    for (var d = 0; d < directLinks.length && resolved < maxDirect; d++) {
-      if (budgetLeft() < 10000) break;
-      var item = directLinks[d];
-      var file = await resolveDirect(item.url);
-      if (!file || !file.url || usedUrl[file.url]) continue;
-      usedUrl[file.url] = true;
-      resolved++;
-      var stype = fileKind(item.name, file.url);
-      streams.push({
-        name: "1TamilMV Direct",
-        title: [item.quality, item.size, langLabel(item.langs)].filter(Boolean).join(" • "),
-        url: file.url,
-        quality: item.quality,
-        size: item.size,
-        language: item.langs[0] || "",
-        type: stype,
-        provider: "1TamilMV",
-        headers: {
-          "User-Agent": USER_AGENT,
-          Referer: file.referer || domain + "/",
-        },
-        behaviorHints: {
-          filename: (item.name || "video") + "." + stype,
-          bingeGroup: "1tamilmv-direct",
-        },
-      });
-    }
-    log("direct links resolved:", resolved, "/", directLinks.length);
-  }
+  if (withDirect) log("direct links resolved:", resolved);
 
   if (streams.length > maxStreams) streams = streams.slice(0, maxStreams);
   log("streams:", streams.length);

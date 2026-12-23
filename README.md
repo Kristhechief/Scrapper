@@ -7,6 +7,8 @@ It gives two kinds of stream for a movie or an episode:
 * **Torrent links** – the magnet link and the info hash of every file on the topic page.
 * **Direct links** – the "DIRECT LINK" button on the topic page, followed through its
   short-link gate to the real `.mkv` file on the CDN.
+* **Torrent files** – fallback only. When a topic has no magnet and no working direct
+  link, the scraper returns the `.torrent` attachment link instead.
 
 ## Files
 
@@ -56,8 +58,11 @@ returns partial results instead of nothing.
 * Torrent results need a player or a debrid service that can take a magnet link.
   Nuvio plays the direct `.mkv` streams itself.
 * Some topics only hold third-party short links (`manalinks.in`, `gplinks.co`,
-  `linksly.co`, Google Drive). Those show no stream: the link gate needs a browser and a
-  Cloudflare check that the plugin sandbox cannot pass.
+  `linksly.co`, `shrinki.cc`, Google Drive). Those show no stream: the link gate needs a
+  browser and a Cloudflare check that the plugin sandbox cannot pass. Such topics also
+  carry no `.torrent` attachment, so the fallback gives nothing for them.
+* A `.torrent` fallback stream is a file URL, not a magnet. Nuvio must send it to a
+  torrent client that accepts a `.torrent` file link.
 * The CDN link has an expiry token. Nuvio asks for a source each time you play, so the
   token is fresh.
 * A direct `.mkv` can be many GB. Playback depends on a fast link and a player that
