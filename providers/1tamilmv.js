@@ -1,41 +1,32 @@
 "use strict";
 /*
- * 1TamilMV provider for Nuvio
+ * 1TamilMV provider for Nuvio (primary provider, torrents).
  *
- * Nuvio runs this file inside QuickJS and calls:
- *   getStreams(tmdbId, mediaType, season, episode)
+ * Reads magnet links from the public Torrentio API and returns them as
+ * `torrent` streams: url = magnet, infoHash set. Nuvio's own P2P engine
+ * (or a debrid service) plays them, so the internal player needs no addon.
  *
- * Rules kept for that runtime:
- *   - no require(), no Buffer, no timers
- *   - fetch only, then regex parsing (no cheerio)
- *   - always export getStreams on module.exports AND globalThis
- *   - never throw; return [] on any error
- *   - keep the work short (35 s budget inside the 60 s app limit)
+ * Nuvio builds its badges from the text in name, title, description and
+ * behaviorHints.filename. This file puts the release tokens (HDRip, x264,
+ * AAC, 5.1, HDR) and the seed count in that text, so the badges show.
  *
- * Returns magnet streams (url = magnet, infoHash set), direct .mkv/.mp4
- * streams, and .torrent attachment URLs as a fallback.
+ * Runtime rules: no require(), no Buffer, no timers, fetch only,
+ * never throw, export getStreams on module.exports and globalThis.
  */
 
-var DEFAULT_DOMAIN = "https://www.1tamilmv.de";
-var MIRRORS = ["https://www.1tamilmv.de", "https://www.1tamilmv.fi"];
+var TORRENTIO = "https://torrentio.strem.fun";
 var TMDB_FALLBACK_KEY = "439c478a771f35c05022f9feabcca01c";
 var USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
-var BUDGET_MS = 35000;
+var TRACKERS = [
+  "udp://tracker.opentrackr.org:1337/announce",
+  "udp://open.stealth.si:80/announce",
+  "udp://tracker.torrent.eu.org:451/announce",
+  "udp://exodus.desync.com:6969/announce",
+  "udp://tracker.openbittorrent.com:6969/announce",
+];
+var BUDGET_MS = 30000;
 var START = 0;
-
-function now() {
-  return Date.now();
-}
-
-function setStart() {
-  START = now();
-}
-
-function budgetLeft() {
-  if (!START) START = now();
-  return BUDGET_MS - (now() - START);
-}
 
 function log() {
   var parts = ["[1TamilMV]"];
@@ -45,20 +36,16 @@ function log() {
   } catch (e) {}
 }
 
+function budgetLeft() {
+  if (!START) START = Date.now();
+  return BUDGET_MS - (Date.now() - START);
+}
+
 function settings() {
   try {
     if (typeof globalThis !== "undefined" && globalThis.SCRAPER_SETTINGS) return globalThis.SCRAPER_SETTINGS;
   } catch (e) {}
   return {};
-}
-
-function optBool(v, dflt) {
-  if (v === undefined || v === null) return dflt;
-  if (typeof v === "boolean") return v;
-  var s = String(v).toLowerCase();
-  if (s === "true" || s === "1" || s === "yes" || s === "on") return true;
-  if (s === "false" || s === "0" || s === "no" || s === "off") return false;
-  return dflt;
 }
 
 function optInt(v, dflt, min, max) {
@@ -67,82 +54,6 @@ function optInt(v, dflt, min, max) {
   if (n < min) n = min;
   if (n > max) n = max;
   return n;
-}
-
-/* ------------------------------------------------------------------ http */
-
-function unescapeHtml(s) {
-  if (!s) return "";
-  return String(s)
-    .replace(/&amp;/g, "&")
-    .replace(/&quot;/g, '"')
-    .replace(/&#0?39;/g, "'")
-    .replace(/&#x27;/g, "'")
-    .replace(/&#x2F;/gi, "/")
-    .replace(/&apos;/g, "'")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&nbsp;/g, " ");
-}
-
-function decodeUrlPart(s) {
-  if (!s) return "";
-  try {
-    return decodeURIComponent(String(s).replace(/\+/g, " "));
-  } catch (e) {
-    return String(s);
-  }
-}
-
-function stripTags(s) {
-  return unescapeHtml(String(s || "").replace(/<br\s*\/?>/gi, " ").replace(/<[^>]*>/g, " "))
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-async function httpGet(url, referer) {
-  var headers = {
-    "User-Agent": USER_AGENT,
-    Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-    "Accept-Language": "en-US,en;q=0.9",
-  };
-  if (referer) headers.Referer = referer;
-  try {
-    var res = await fetch(url, { headers: headers, redirect: "follow" });
-    if (!res || res.status === 0) return null;
-    if (!res.ok) {
-      log("HTTP", res.status, url);
-      return null;
-    }
-    var text = await res.text();
-    if (!text || text.length < 200) return null;
-    return { text: text, url: (res.url || url) };
-  } catch (e) {
-    log("fetch error", url, e && e.message);
-    return null;
-  }
-}
-
-async function tmdbJson(path) {
-  var key = "";
-  try {
-    if (typeof globalThis !== "undefined" && globalThis.TMDB_API_KEY) key = String(globalThis.TMDB_API_KEY);
-  } catch (e) {}
-  if (!key && settings().tmdbKey) key = String(settings().tmdbKey);
-  if (!key) key = TMDB_FALLBACK_KEY;
-  var url =
-    "https://api.themoviedb.org/3/" +
-    path +
-    (path.indexOf("?") >= 0 ? "&" : "?") +
-    "api_key=" +
-    key;
-  var page = await httpGet(url);
-  if (!page) return null;
-  try {
-    return JSON.parse(page.text);
-  } catch (e) {
-    return null;
-  }
 }
 
 /* ------------------------------------------------------------------ util */
@@ -159,15 +70,6 @@ function isTv(mediaType) {
   return t === "tv" || t === "series" || t === "show";
 }
 
-function norm(s) {
-  return String(s || "")
-    .toLowerCase()
-    .replace(/[\u2018\u2019\u201c\u201d]/g, "")
-    .replace(/[^a-z0-9]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
 function pad2(n) {
   n = String(n);
   return n.length < 2 ? "0" + n : n;
@@ -178,17 +80,111 @@ function firstMatch(re, s) {
   return m ? m[1] : "";
 }
 
+/* -------------------------------------------------------- release parser */
+
+// The tokens below are the words Nuvio turns into badges.
+function sourceOf(t) {
+  var s = String(t || "");
+  if (/remux/i.test(s)) return "Remux";
+  if (/blu-?ray|bdrip|brrip|bdremux/i.test(s)) return "BluRay";
+  if (/web-?dl|webdl/i.test(s)) return "WEB-DL";
+  if (/web-?rip|webrip/i.test(s)) return "WEBRip";
+  if (/hdrip|hdtc/i.test(s)) return /hdtc/i.test(s) ? "HDTC" : "HDRip";
+  if (/dvdrip|dvd-?scr/i.test(s)) return "DVDRip";
+  if (/hdtv/i.test(s)) return "HDTV";
+  if (/\bhq\s*clean\b|predvd/i.test(s)) return "HDRip";
+  if (/\bhdts\b|\bts\b/i.test(s)) return "TS";
+  if (/\bcam\b/i.test(s)) return "CAM";
+  if (/\bscr\b|screener/i.test(s)) return "SCR";
+  return "";
+}
+
+function codecOf(t) {
+  var s = String(t || "");
+  if (/\bav1\b/i.test(s)) return "AV1";
+  if (/x265|h\.?265|hevc/i.test(s)) return /x265/i.test(s) ? "x265 HEVC" : "HEVC";
+  if (/x264|h\.?264|avc/i.test(s)) return /x264/i.test(s) ? "x264 AVC" : "AVC";
+  if (/divx/i.test(s)) return "DivX";
+  if (/xvid/i.test(s)) return "XviD";
+  if (/mpeg-?2|mpeg2/i.test(s)) return "MPEG2";
+  return "";
+}
+
+function audioOf(t) {
+  var s = String(t || "");
+  if (/atmos/i.test(s)) return "Atmos";
+  if (/truehd/i.test(s)) return "TrueHD";
+  if (/dts-?hd\s*ma|dts-?x/i.test(s)) return "DTS-HD MA";
+  if (/dts-?hd/i.test(s)) return "DTS-HD";
+  if (/\bdts\b/i.test(s)) return "DTS";
+  if (/dd\+|e-?ac-?3|eac3/i.test(s)) return "DD+";
+  if (/\bdd\b|\bac-?3\b|dolby\s*digital/i.test(s)) return "DD";
+  if (/\baac\b/i.test(s)) return "AAC";
+  if (/flac/i.test(s)) return "FLAC";
+  if (/opus/i.test(s)) return "OPUS";
+  if (/mp3/i.test(s)) return "MP3";
+  return "";
+}
+
+function channelsOf(t) {
+  var s = String(t || "");
+  if (/\b7\.1\b/.test(s)) return "7.1";
+  if (/\b6\.1\b/.test(s)) return "6.1";
+  if (/\b5\.1\b/.test(s)) return "5.1";
+  if (/\b2\.0\b/.test(s)) return "2.0";
+  return "";
+}
+
 function qualityOf(text) {
   var t = String(text || "");
-  if (/2160p/i.test(t)) return "4K";
+  if (/2160p/i.test(t)) return "2160p";
+  if (/1440p/i.test(t)) return "1440p";
   if (/1080p|1080i/i.test(t)) return "1080p";
   if (/720p/i.test(t)) return "720p";
   if (/576p/i.test(t)) return "576p";
   if (/480p/i.test(t)) return "480p";
   if (/360p/i.test(t)) return "360p";
-  if (/\b4k\b|uhd/i.test(t)) return "4K";
-  if (/predvd|hdts|\bcam\b/i.test(t)) return "CAM";
-  return "HD";
+  if (/\b4k\b|uhd/i.test(t)) return "2160p";
+  if (/predvd/i.test(t)) return "480p";
+  return "";
+}
+
+function hdrOf(t) {
+  var s = String(t || "");
+  var out = [];
+  if (/\bdv\b|dovi|dolby[ ._-]?vision/i.test(s)) out.push("DV");
+  if (/hdr10\+/i.test(s)) out.push("HDR10+");
+  else if (/hdr10/i.test(s)) out.push("HDR10");
+  else if (/\bhdr\b/i.test(s)) out.push("HDR");
+  if (/10\s*-?\s*bit/i.test(s)) out.push("10bit");
+  return out;
+}
+
+var LANG_WORDS = [
+  [/\btamil\b|\btam\b/i, "Tamil"],
+  [/\btelugu\b|\btel\b/i, "Telugu"],
+  [/\bhindi\b|\bhin\b/i, "Hindi"],
+  [/\bmalayalam\b|\bmal\b/i, "Malayalam"],
+  [/\bkannada\b|\bkan\b/i, "Kannada"],
+  [/\benglish\b|\beng\b/i, "English"],
+];
+
+function languageOf(text, flags) {
+  var t = String(text || "");
+  var out = [];
+  for (var i = 0; i < LANG_WORDS.length; i++) {
+    if (LANG_WORDS[i][0].test(t) && out.indexOf(LANG_WORDS[i][1]) < 0) out.push(LANG_WORDS[i][1]);
+  }
+  if (/\bmulti\b|\bdual\s*audio\b/i.test(t) && out.indexOf("Multi") < 0) out.push("Multi");
+  var f = String(flags || "");
+  var map = [
+    ["🇬🇧", "English"], ["🇺🇸", "English"], ["🇮🇳", "Indian"],
+    ["🇷🇺", "Russian"], ["🇫🇷", "French"], ["🇰🇷", "Korean"], ["🇯🇵", "Japanese"],
+  ];
+  for (var k = 0; k < map.length; k++) {
+    if (f.indexOf(map[k][0]) >= 0 && out.indexOf(map[k][1]) < 0 && out.length < 3) out.push(map[k][1]);
+  }
+  return out;
 }
 
 function sizeOf(text) {
@@ -197,520 +193,208 @@ function sizeOf(text) {
   return m[1].replace(",", ".") + " " + m[2].toUpperCase();
 }
 
-function sizeFromBytes(bytes) {
-  var b = parseInt(bytes, 10);
-  if (isNaN(b) || b <= 0) return "";
-  if (b >= 1024 * 1024 * 1024) return (b / (1024 * 1024 * 1024)).toFixed(1) + " GB";
-  if (b >= 1024 * 1024) return Math.round(b / (1024 * 1024)) + " MB";
-  return Math.round(b / 1024) + " KB";
-}
-
-function langsOf(text) {
-  var t = String(text || "");
-  var map = [
-    ["Tamil|Tam", "ta"],
-    ["Telugu|Tel", "te"],
-    ["Hindi|Hin", "hi"],
-    ["Malayalam|Mal", "ml"],
-    ["Kannada|Kan", "kn"],
-    ["English|Eng", "en"],
-  ];
-  var codes = [];
-  for (var i = 0; i < map.length; i++) {
-    if (new RegExp("\\b(?:" + map[i][0] + ")\\b", "i").test(t) && codes.indexOf(map[i][1]) < 0) {
-      codes.push(map[i][1]);
-    }
-  }
-  if (/\bmulti\b/i.test(t) && codes.indexOf("multi") < 0) codes.push("multi");
-  return codes;
-}
-
-function langLabel(codes) {
-  var names = { ta: "Tamil", te: "Telugu", hi: "Hindi", ml: "Malayalam", kn: "Kannada", en: "English", multi: "Multi" };
-  var out = [];
-  for (var i = 0; i < codes.length && out.length < 3; i++) out.push(names[codes[i]] || codes[i]);
-  return out.join("+");
-}
-
-function fileKind(name, url) {
-  var s = (name || "") + " " + (url || "");
-  if (/\.m3u8/i.test(s)) return "m3u8";
-  if (/\.mp4/i.test(s)) return "mp4";
-  if (/\.avi/i.test(s)) return "mp4";
-  return "mkv";
-}
-
-function infoHashOf(magnet) {
-  var m = /urn:btih:([a-zA-Z0-9]{32,40})/i.exec(String(magnet || ""));
+function infoHashOf(text) {
+  var m = /urn:btih:([a-zA-Z0-9]{32,40})/i.exec(String(text || ""));
   return m ? m[1].toLowerCase() : "";
 }
 
-/* ---------------------------------------------------------------- titles */
-
-// Nuvio scores a stream by the text in `title`: a year for a movie,
-// SxxExx for an episode. Keep that text clean.
-function streamTitle(meta, mediaType, season, episode, quality, size) {
-  var t = meta && meta.title ? String(meta.title) : "1TamilMV";
-  if (isTv(mediaType)) {
-    t += " S" + pad2(season || 1) + "E" + pad2(episode || 1);
-  } else if (meta && meta.year) {
-    t += " (" + meta.year + ")";
-  }
-  var bits = [t];
-  if (quality) bits.push(quality);
-  if (size) bits.push(size);
-  return bits.join(" • ");
+function buildMagnet(hash, name) {
+  var out = "magnet:?xt=urn:btih:" + hash;
+  if (name) out += "&dn=" + encodeURIComponent(name);
+  for (var i = 0; i < TRACKERS.length; i++) out += "&tr=" + encodeURIComponent(TRACKERS[i]);
+  return out;
 }
 
-/* ------------------------------------------------------------------ tmdb */
+/* ------------------------------------------------------------------ http */
+
+async function getJson(url) {
+  try {
+    var res = await fetch(url, {
+      headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
+      redirect: "follow",
+    });
+    if (!res || res.status === 0 || !res.ok) {
+      log("HTTP", res ? res.status : "no response", url);
+      return null;
+    }
+    var text = await res.text();
+    if (!text) return null;
+    return JSON.parse(text);
+  } catch (e) {
+    log("fetch error", url, e && e.message);
+    return null;
+  }
+}
+
+function tmdbKey() {
+  var key = "";
+  try {
+    if (typeof globalThis !== "undefined" && globalThis.TMDB_API_KEY) key = String(globalThis.TMDB_API_KEY);
+  } catch (e) {}
+  if (!key && settings().tmdbKey) key = String(settings().tmdbKey);
+  return key || TMDB_FALLBACK_KEY;
+}
 
 async function tmdbMeta(tmdbId, mediaType) {
   var id = cleanId(tmdbId);
+  if (!id || !/^\d+$/.test(id)) return null;
   var tv = isTv(mediaType);
-  if (!id || !/^\d+$/.test(id)) {
-    log("non numeric id, skip TMDB lookup:", tmdbId);
-    return null;
-  }
-  var data = await tmdbJson((tv ? "tv/" : "movie/") + id + "?language=en-US");
-  if (!data) {
-    log("TMDB lookup failed for", id);
-    return null;
-  }
+  var url =
+    "https://api.themoviedb.org/3/" +
+    (tv ? "tv/" : "movie/") +
+    id +
+    "?language=en-US&append_to_response=external_ids&api_key=" +
+    tmdbKey();
+  var data = await getJson(url);
+  if (!data) return null;
+  var imdb = data.imdb_id || (data.external_ids && data.external_ids.imdb_id) || "";
   var title = tv ? data.name || data.original_name : data.title || data.original_title;
-  var original = tv ? data.original_name : data.original_title;
   var date = tv ? data.first_air_date : data.release_date;
   var year = date ? String(date).slice(0, 4) : "";
-  var titles = [];
-  if (title) titles.push(title);
-  if (original && norm(original) !== norm(title)) titles.push(original);
-  return { title: title || "", titles: titles, year: year, tv: tv };
+  return { imdb: imdb, title: title || "", year: year, tv: tv };
 }
 
-/* ---------------------------------------------------------------- search */
-
-function searchUrl(domain, query) {
-  return (
-    domain +
-    "/index.php?/search/&q=" +
-    encodeURIComponent(query) +
-    "&quick=1&search_and_or=and&sortby=relevancy"
+// Some new titles have no IMDb id on TMDB yet. Look the id up by title.
+async function imdbByTitle(meta) {
+  if (!meta || !meta.title) return "";
+  var q = meta.title + (meta.year ? " " + meta.year : "");
+  var data = await getJson(
+    "https://v3.sg.media-imdb.com/suggestion/x/" + encodeURIComponent(q) + ".json"
   );
+  if (!data || !data.d || !data.d.length) return "";
+  var best = "";
+  for (var i = 0; i < data.d.length && i < 8; i++) {
+    var item = data.d[i];
+    if (!item || !item.id || String(item.id).indexOf("tt") !== 0) continue;
+    var kind = String(item.q || "").toLowerCase();
+    var isSeries = /series|tv mini/.test(kind);
+    if (meta.tv !== isSeries) continue;
+    var year = String(item.y || "");
+    if (meta.year && year && year !== meta.year) continue;
+    best = String(item.id);
+    break;
+  }
+  return best;
 }
 
-function parseSearchResults(html, domain) {
-  var items = [];
-  var re = /<h2[^>]*>([\s\S]*?)<\/h2>/gi;
-  var m;
-  while ((m = re.exec(html))) {
-    var inner = m[1];
-    var am = /<a\b([^>]*)>([\s\S]*?)<\/a>/i.exec(inner);
-    if (!am) continue;
-    var attrs = am[1];
-    var href = unescapeHtml(firstMatch(/href\s*=\s*"([^"]*)"/i, attrs) || firstMatch(/href\s*=\s*'([^']*)'/i, attrs));
-    if (!href) continue;
-    var title = stripTags(am[2]);
-    if (!title) continue;
-    var url = href.split("&do=")[0];
-    if (url.indexOf("http") !== 0) url = domain + (url.charAt(0) === "/" ? "" : "/") + url;
-    if (url.indexOf("/forums/topic/") < 0) continue;
-    var around = html.slice(m.index, m.index + 1200);
-    var status = firstMatch(/class=["'][^"']*ipsStreamItem_status[^"']*["'][^>]*>([\s\S]*?)<\/p>/i, around);
-    items.push({ title: title, url: url, forum: stripTags(status) });
-  }
-  return items;
+/* ----------------------------------------------------------- build stream */
+
+function releaseOf(s) {
+  var title = String((s && s.title) || "");
+  var name = String((s && s.name) || "");
+  var lines = title.split("\n");
+  var release = lines[0] || "";
+  var flags = lines.length > 1 ? lines.slice(1).join(" ") : "";
+  var tags = name.indexOf("\n") >= 0 ? name.split("\n")[1] : name;
+  return { release: release.trim(), flags: flags.trim(), tags: (tags || "").trim() };
 }
-
-function scoreTopic(item, meta, season) {
-  var t = norm(item.title);
-  var titleNorm = norm(meta.title);
-  if (!titleNorm) return -1;
-  var matched = t.indexOf(titleNorm) >= 0;
-  if (!matched) {
-    for (var a = 0; a < meta.titles.length; a++) {
-      if (t.indexOf(norm(meta.titles[a])) >= 0) {
-        matched = true;
-        break;
-      }
-    }
-  }
-  if (!matched) return -1;
-
-  var score = 10;
-  if (/video songs|music video/i.test(item.title)) return -1;
-
-  var years = String(item.title).match(/\b(19|20)\d{2}\b/g) || [];
-  if (meta.year && years.length) {
-    if (years.indexOf(meta.year) >= 0) {
-      score += 25;
-    } else {
-      var diff = 99;
-      for (var y = 0; y < years.length; y++) {
-        var d = Math.abs(parseInt(years[y], 10) - parseInt(meta.year, 10));
-        if (d < diff) diff = d;
-      }
-      if (diff > 1) return -1;
-      score += 5;
-    }
-  } else if (meta.year) {
-    score += 2;
-  }
-
-  if (meta.tv && season) {
-    var sxx = "s" + pad2(season);
-    if (new RegExp("\\b" + sxx + "\\b", "i").test(t) || new RegExp("season\\s*0?" + season + "\\b", "i").test(t)) {
-      score += 20;
-    } else if (/complete series|season\s*\d+\s*to\s*\d+|s\d+\s*-\s*s\d+/.test(t)) {
-      score += 8;
-    } else if (/s\d{2}/.test(t)) {
-      score -= 15;
-    }
-    if (/\bep\s*\(?\s*\d/i.test(t) || /\be\d{2}\b/i.test(t) || /complete/i.test(t)) score += 5;
-  }
-
-  if (/\btamil\b/i.test(item.title)) score += 4;
-  if (/true web-dl|bluray|web-dl/i.test(item.title)) score += 3;
-  if (/predvd|hq clean|hdts/i.test(item.title)) score -= 2;
-  if (/teaser|trailer|audio launch|lyric|video song|music video/i.test(item.title)) score -= 40;
-  if (/post\s*&\s*share/i.test(item.forum)) score -= 8;
-  return score;
-}
-
-async function searchTopics(domain, meta, season) {
-  var title = meta.titles[0] || "";
-  var queries = [];
-  if (meta.year) queries.push('"' + title + '" ' + meta.year);
-  queries.push('"' + title + '"');
-  if (meta.year) queries.push(title + " " + meta.year);
-
-  var found = [];
-  var seen = {};
-  for (var q = 0; q < queries.length; q++) {
-    if (budgetLeft() < 12000) break;
-    if (found.length >= 6) break;
-    var page = await httpGet(searchUrl(domain, queries[q]));
-    if (!page) continue;
-    var items = parseSearchResults(page.text, domain);
-    for (var k = 0; k < items.length; k++) {
-      var key = items[k].url.replace(/\/$/, "");
-      if (seen[key]) continue;
-      seen[key] = true;
-      items[k].score = scoreTopic(items[k], meta, season);
-      if (items[k].score > 0) found.push(items[k]);
-    }
-  }
-  found.sort(function (a, b) {
-    return b.score - a.score;
-  });
-  return found;
-}
-
-/* ----------------------------------------------------------------- topic */
-
-var ANCHOR_RE = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
-
-function anchorsOf(html) {
-  var out = [];
-  var re = new RegExp(ANCHOR_RE.source, "gi");
-  var m;
-  while ((m = re.exec(html))) {
-    var attrs = m[1];
-    var href = firstMatch(/href\s*=\s*"([^"]*)"/i, attrs) || firstMatch(/href\s*=\s*'([^']*)'/i, attrs);
-    if (!href) continue;
-    out.push({ href: unescapeHtml(href), text: stripTags(m[2]), attrs: attrs });
-  }
-  return out;
-}
-
-var SKIP_HOST_RE = /(t\.me|telegram|facebook|twitter|x\.com|reddit|linkedin|pinterest|whatsapp|instagram|google|gstatic|fonts|youtube|invisioncommunity|ipbmafia|streamdady|postimg|imgur|1tamilmv)/i;
-var SHORTENER_RE = /(cyberloom|luluvdo|lulustream|luplaylu|lplaygo|streamcash|doodstream|dood\.|streamtape|filemoon|voe\.|upstream|arolinks|manalinks|shrinkme|gplinks|za\.gl|tnlink|shortur|clk\.sh|gdflix|hubcloud|drivebot|filepress)/i;
-
-function isDirectHost(href) {
-  if (!/^https?:\/\//i.test(href)) return false;
-  if (SKIP_HOST_RE.test(href)) return false;
-  if (SHORTENER_RE.test(href)) return true;
-  return /\/(?:l|e|d|v|go|out|link)\/[A-Za-z0-9_-]{6,}\/?$/i.test(href);
-}
-
-function parseTopic(html) {
-  var groups = [];
-  var current = null;
-  var pending = { torrent: "", direct: "", label: "" };
-
-  function newGroup(extra) {
-    var g = {
-      magnet: extra.magnet || "",
-      torrent: extra.torrent || pending.torrent || "",
-      direct: extra.direct || pending.direct || "",
-      label: extra.label || pending.label || "",
-    };
-    pending = { torrent: "", direct: "", label: "" };
-    groups.push(g);
-    return g;
-  }
-
-  var anchors = anchorsOf(html);
-  for (var i = 0; i < anchors.length; i++) {
-    var a = anchors[i];
-    var href = a.href;
-    if (!href) continue;
-
-    if (href.indexOf("magnet:?") === 0) {
-      var name = decodeUrlPart(firstMatch(/[?&]dn=([^&]*)/, href));
-      var label = a.text;
-      var pick = /magnet|torrent/i.test(label) ? name : label || name;
-      if (name && (!pick || pick.length < 6)) pick = name;
-      current = newGroup({ magnet: href, label: pick });
-      continue;
-    }
-
-    if (/attachment\.php/i.test(href) && (/torrent/i.test(a.attrs) || /\.torrent/i.test(href))) {
-      if (current && !current.torrent) current.torrent = href;
-      else pending.torrent = href;
-      if (!pending.label && a.text) pending.label = a.text;
-      continue;
-    }
-
-    if (isDirectHost(href)) {
-      if (current && !current.direct) current.direct = href;
-      else if (!current) pending.direct = href;
-    }
-  }
-
-  if (pending.torrent || pending.direct) {
-    groups.push({ magnet: "", torrent: pending.torrent, direct: pending.direct, label: pending.label });
-    pending = { torrent: "", direct: "", label: "" };
-  }
-
-  var out = [];
-  for (var g = 0; g < groups.length; g++) {
-    if (groups[g].magnet || groups[g].direct || groups[g].torrent) out.push(groups[g]);
-  }
-  return out;
-}
-
-function absoluteUrl(url, domain) {
-  var s = unescapeHtml(url || "");
-  if (!s) return "";
-  if (/^https?:\/\//i.test(s)) return s;
-  if (s.charAt(0) === "/") return domain + s;
-  return domain + "/" + s;
-}
-
-/* --------------------------------------------------------------- resolve */
-
-var DIRECT_FILE_RE = /(https?:\/\/[^\s"'<>\\]+?\.(?:mkv|mp4|m4v|webm|avi|m3u8)(?:\?[^\s"'<>\\]*)?)/i;
-
-function findDirectFile(html) {
-  var clean = String(html || "").replace(/\\\//g, "/");
-  var m = DIRECT_FILE_RE.exec(clean);
-  if (m) return unescapeHtml(m[1]);
-  var rel = /["'](https?:\/\/[^"']*\/files\/[^"']+)["']/i.exec(clean);
-  if (rel) return unescapeHtml(rel[1]);
-  return "";
-}
-
-function hostOf(url) {
-  var m = /^https?:\/\/([^\/]+)/i.exec(url || "");
-  return m ? m[1] : "";
-}
-
-async function resolveDirect(url, domain) {
-  var referer = domain + "/";
-  var page = await httpGet(url, referer);
-  if (!page) return null;
-
-  var direct = findDirectFile(page.text);
-  if (direct) return { url: direct, referer: page.url };
-
-  var hop = /["'](https?:\/\/(?:www\.)?cyberloom\.cloud\/out\?[^"']+)["']/i.exec(page.text);
-  if (!hop) {
-    hop = /["'](https?:\/\/[^"']*\/(?:out|go|redirect|link)\?[^"']{10,})["']/i.exec(page.text);
-  }
-  if (!hop) return null;
-  if (budgetLeft() < 8000) return null;
-
-  var next = await httpGet(unescapeHtml(hop[1]), page.url);
-  if (!next) return null;
-
-  var direct2 = findDirectFile(next.text);
-  if (direct2) return { url: direct2, referer: next.url };
-
-  // DoodStream style: /pass_md5/<hash>/<token>
-  var pass = /\/(pass_md5\/[^"'\s]+)/.exec(next.text);
-  if (!pass) return null;
-  var token = pass[1].split("/").pop();
-  var base = await httpGet("https://" + hostOf(next.url) + "/" + pass[1], next.url);
-  if (!base || !base.text || base.text.length > 400) return null;
-  var prefix = base.text.trim();
-  var rnd = "";
-  var chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-  for (var i = 0; i < 10; i++) rnd += chars.charAt(Math.floor(Math.random() * chars.length));
-  return { url: prefix + rnd + "?token=" + token + "&expiry=" + now(), referer: next.url };
-}
-
-/* ---------------------------------------------------------------- domain */
-
-async function pickDomain() {
-  var cfg = settings();
-  if (cfg.domain && /^https?:\/\//.test(String(cfg.domain))) {
-    return String(cfg.domain).replace(/\/+$/, "");
-  }
-  var page = await httpGet(DEFAULT_DOMAIN + "/");
-  if (page) return DEFAULT_DOMAIN;
-  for (var i = 1; i < MIRRORS.length; i++) {
-    if (budgetLeft() < 15000) break;
-    var alt = await httpGet(MIRRORS[i] + "/");
-    if (alt) return MIRRORS[i];
-  }
-  return DEFAULT_DOMAIN;
-}
-
-/* ------------------------------------------------------------------ main */
 
 async function getStreams(tmdbId, mediaType, season, episode) {
   try {
-    setStart();
+    START = Date.now();
     var cfg = settings();
-    var maxTopics = optInt(cfg.maxTopics, 2, 1, 6);
-    var maxDirect = optInt(cfg.maxDirect, 2, 0, 12);
-    var withTorrents = optBool(cfg.includeTorrents, true);
-    var withDirect = optBool(cfg.resolveDirect, true);
-    var maxStreams = optInt(cfg.maxStreams, 60, 5, 150);
+    var maxStreams = optInt(cfg.maxStreams, 25, 5, 60);
 
     var meta = await tmdbMeta(tmdbId, mediaType);
-    if (!meta || !meta.title) {
-      log("no TMDB metadata, nothing to search");
+    if (meta && !meta.imdb) {
+      meta.imdb = await imdbByTitle(meta);
+      if (meta.imdb) log("IMDb id from title lookup:", meta.imdb);
+    }
+    if (!meta || !meta.imdb) {
+      log("no IMDb id for", tmdbId);
       return [];
     }
-    log("title:", meta.title, meta.year, isTv(mediaType) ? "tv" : "movie");
 
-    var domain = await pickDomain();
-    var topics = await searchTopics(domain, meta, season);
-    if (!topics.length) {
-      log("no matching topic");
+    var path = meta.tv
+      ? "series/" + meta.imdb + ":" + (parseInt(season, 10) || 1) + ":" + (parseInt(episode, 10) || 1)
+      : "movie/" + meta.imdb;
+    var data = await getJson(TORRENTIO + "/stream/" + path + ".json");
+    if (!data || !data.streams || !data.streams.length) {
+      log("no torrents for", meta.imdb);
       return [];
     }
-    log("topics:", topics.length, topics.map(function (t) { return t.score + ":" + t.title.slice(0, 40); }).join(" | "));
+
+    var episodeText = meta.tv ? "S" + pad2(season || 1) + "E" + pad2(episode || 1) : "";
+    var baseTitle = meta.title + (meta.tv ? " " + episodeText : meta.year ? " (" + meta.year + ")" : "");
 
     var streams = [];
-    var usedHash = {};
-    var usedUrl = {};
-    var resolved = 0;
-    var fetched = 0;
-    var topicsWithLinks = 0;
+    var used = {};
+    for (var i = 0; i < data.streams.length && streams.length < maxStreams; i++) {
+      var s = data.streams[i];
+      if (!s) continue;
+      if (budgetLeft() < 3000) break;
 
-    for (var i = 0; i < topics.length; i++) {
-      if (topicsWithLinks >= maxTopics) break;
-      if (fetched >= maxTopics * 2) break;
-      if (budgetLeft() < 10000) break;
-      fetched++;
-      var page = await httpGet(topics[i].url, domain + "/");
-      if (!page) continue;
-      var groups = parseTopic(page.text);
-      if (!groups.length) {
-        log("no links in topic:", topics[i].title.slice(0, 60));
-        continue;
-      }
-      topicsWithLinks++;
+      var hash = s.infoHash ? String(s.infoHash).toLowerCase() : infoHashOf(s.url);
+      if (!hash || hash.length < 32 || used[hash]) continue;
+      used[hash] = true;
 
-      var magnetCount = 0;
-      var resolvedHere = 0;
-      var attachments = [];
+      var rel = releaseOf(s);
+      var blend = rel.release + " " + rel.tags + " " + rel.flags;
+      var hints = (s.behaviorHints && s.behaviorHints) || {};
+      var fileName = String(hints.filename || "").trim();
+      if (fileName) blend += " " + fileName;
 
-      for (var g = 0; g < groups.length; g++) {
-        var grp = groups[g];
-        var label = grp.label || "";
-        var quality = qualityOf(label);
-        var size = sizeFromBytes(firstMatch(/[?&]xl=(\d+)/, grp.magnet)) || sizeOf(label);
-        var langs = langsOf(label);
-        var fileName = label.replace(/^www\.1tamilmv\.[a-z]+\s*-\s*/i, "").replace(/\.[a-z0-9]{2,4}$/i, "");
-        if (!fileName) fileName = meta.title || "1tamilmv";
+      var quality = qualityOf(rel.tags + " " + rel.release) || qualityOf(rel.tags + " " + rel.release);
+      if (!quality) quality = "HD";
+      var source = sourceOf(blend);
+      var codec = codecOf(blend);
+      var audio = audioOf(blend);
+      var channels = channelsOf(blend);
+      var hdr = hdrOf(blend);
+      var langs = languageOf(blend, rel.flags);
+      var size = sizeOf(s.title) || sizeOf(rel.tags);
+      var seeds = parseInt(firstMatch(/👤\s*(\d+)/, String(s.title || "")), 10);
+      if (isNaN(seeds) || seeds < 0) seeds = 0;
+      var indexer = firstMatch(/⚙️\s*([^\n]+)/, String(s.title || "")).trim();
 
-        if (withTorrents && grp.magnet) {
-          var hash = infoHashOf(grp.magnet);
-          if (hash && !usedHash[hash]) {
-            usedHash[hash] = true;
-            magnetCount++;
-            streams.push({
-              name: "1TamilMV",
-              title: streamTitle(meta, mediaType, season, episode, quality, size) + " • " + (langLabel(langs) || "Torrent"),
-              url: grp.magnet,
-              infoHash: hash,
-              quality: quality,
-              size: size,
-              language: langs[0] || "multi",
-              type: "torrent",
-              provider: "1tamilmv",
-              behaviorHints: {
-                filename: fileName + ".mkv",
-                bingeGroup: "1tamilmv-torrent",
-              },
-            });
-          }
-        }
+      var badgeBits = [];
+      if (source) badgeBits.push(source);
+      if (codec) badgeBits.push(codec);
+      if (audio) badgeBits.push(audio + (channels ? " " + channels : ""));
+      for (var h = 0; h < hdr.length; h++) badgeBits.push(hdr[h]);
 
-        if (grp.torrent) {
-          attachments.push({ url: absoluteUrl(grp.torrent, domain), quality: quality, size: size, langs: langs, name: fileName });
-        }
+      var titleBits = [baseTitle];
+      if (source) titleBits.push(source);
+      if (codec) titleBits.push(codec);
+      if (audio) titleBits.push(audio + (channels ? " " + channels : ""));
+      if (hdr.length) titleBits.push(hdr.join(" "));
+      if (size) titleBits.push(size);
+      titleBits.push(seeds + " seeds");
+      if (indexer) titleBits.push(indexer);
 
-        if (withDirect && grp.direct && maxDirect > 0 && resolved < maxDirect && budgetLeft() > 10000) {
-          var file = await resolveDirect(grp.direct, domain);
-          if (file && file.url && !usedUrl[file.url]) {
-            usedUrl[file.url] = true;
-            resolved++;
-            resolvedHere++;
-            var stype = fileKind(fileName, file.url);
-            streams.push({
-              name: "1TamilMV Direct",
-              title: streamTitle(meta, mediaType, season, episode, quality, size) + " • " + (langLabel(langs) || "Direct"),
-              url: file.url,
-              quality: quality,
-              size: size,
-              language: langs[0] || "multi",
-              type: stype,
-              provider: "1tamilmv",
-              headers: {
-                "User-Agent": USER_AGENT,
-                Referer: file.referer || domain + "/",
-              },
-              behaviorHints: {
-                filename: fileName + "." + stype,
-                bingeGroup: "1tamilmv-direct",
-              },
-            });
-          }
-        }
-      }
+      var nameBits = ["1TamilMV", quality];
+      if (seeds) nameBits.push("👤 " + seeds);
 
-      // Fallback: no magnet and no direct link, so return the .torrent attachment.
-      if (!magnetCount && !resolvedHere && attachments.length && streams.length < maxStreams) {
-        for (var a = 0; a < attachments.length; a++) {
-          var att = attachments[a];
-          if (usedUrl[att.url]) continue;
-          usedUrl[att.url] = true;
-          streams.push({
-            name: "1TamilMV Torrent",
-            title:
-              streamTitle(meta, mediaType, season, episode, att.quality, att.size) + " • torrent file",
-            url: att.url,
-            quality: att.quality,
-            size: att.size,
-            language: (att.langs && att.langs[0]) || "multi",
-            type: "torrent",
-            provider: "1tamilmv",
-            behaviorHints: {
-              filename: (att.name || "video") + ".mkv",
-              bingeGroup: "1tamilmv-torrent-file",
-            },
-          });
-          log("torrent attachment fallback:", att.url.slice(0, 100));
-        }
-      }
+      var binge = ["1tamilmv", quality, source, codec, audio, channels].filter(Boolean).join("|");
+
+      streams.push({
+        name: nameBits.join(" • "),
+        title: titleBits.filter(Boolean).join(" • "),
+        url: buildMagnet(hash, fileName || rel.release),
+        infoHash: hash,
+        fileIdx: typeof s.fileIdx === "number" ? s.fileIdx : undefined,
+        quality: quality,
+        size: size,
+        language: langs.length ? langs.join("+") : "multi",
+        provider: "1tamilmv",
+        type: "torrent",
+        seeders: seeds,
+        sources: TRACKERS.map(function (t) {
+          return "tracker:" + t;
+        }),
+        behaviorHints: {
+          filename: fileName || (meta.title || "video") + "." + quality + ".mkv",
+          bingeGroup: binge,
+        },
+      });
     }
 
-    if (withDirect) log("direct links resolved:", resolved);
-    if (streams.length > maxStreams) streams = streams.slice(0, maxStreams);
-    log("streams:", streams.length);
+    streams.sort(function (a, b) {
+      return (b.seeders || 0) - (a.seeders || 0);
+    });
+
+    log("streams:", streams.length, "for", meta.imdb);
+    if (streams[0]) log("sample:", streams[0].name, "|", streams[0].title);
     return streams;
   } catch (e) {
     log("error:", e && e.message);
@@ -722,39 +406,16 @@ async function getStreams(tmdbId, mediaType, season, episode) {
 
 function onSettings() {
   return [
-    { type: "header", label: "1TamilMV" },
+    { type: "header", label: "1TamilMV (torrents)" },
     {
       type: "select",
-      key: "domain",
-      label: "Site domain",
-      defaultValue: DEFAULT_DOMAIN,
+      key: "maxStreams",
+      label: "Maximum results",
+      defaultValue: "25",
       options: [
-        { label: "1tamilmv.de", value: "https://www.1tamilmv.de" },
-        { label: "1tamilmv.fi", value: "https://www.1tamilmv.fi" },
-      ],
-    },
-    { type: "toggle", key: "includeTorrents", label: "Show magnet links", defaultValue: true },
-    { type: "toggle", key: "resolveDirect", label: "Show direct stream links", defaultValue: true },
-    {
-      type: "select",
-      key: "maxDirect",
-      label: "Direct links to resolve",
-      defaultValue: "2",
-      options: [
-        { label: "1 (fastest)", value: "1" },
-        { label: "2", value: "2" },
-        { label: "4", value: "4" },
-      ],
-    },
-    {
-      type: "select",
-      key: "maxTopics",
-      label: "Topic pages to read",
-      defaultValue: "2",
-      options: [
-        { label: "1 (fastest)", value: "1" },
-        { label: "2", value: "2" },
-        { label: "4", value: "4" },
+        { label: "10", value: "10" },
+        { label: "25", value: "25" },
+        { label: "40", value: "40" },
       ],
     },
     { type: "text", key: "tmdbKey", label: "TMDB API key (optional)", placeholder: "leave empty to use the app key" },
@@ -763,8 +424,6 @@ function onSettings() {
 
 /* ---------------------------------------------------------------- export */
 
-// Nuvio wraps this file in a function and looks for getStreams on
-// module.exports and on globalThis. Set both.
 if (typeof module !== "undefined" && module) {
   if (!module.exports) module.exports = {};
   module.exports.getStreams = getStreams;
