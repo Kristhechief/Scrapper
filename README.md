@@ -74,6 +74,47 @@ Direct provider:
 | Topic pages to read | 3 | More pages give more files, take longer |
 | TMDB API key | empty | Leave empty to use the app key |
 
+## Badges and the NEW mark
+
+Nuvio badge packs read the words in a stream and draw a picture for each word
+they know. The provider does not draw anything. It only puts the right words in
+`name`, `title` and `behaviorHints.filename`. This works with the badge sets
+from `nuvio-badge-kit` and `Elite-Badges`.
+
+Word pairs used (provider text on the left, badge on the right):
+
+| Group | Words in the stream |
+|---|---|
+| Source | `Remux`, `BluRay`, `WEB-DL`, `WEBRip`, `HDRip`, `DVDRip`, `HDTV`, `CAM`, `SCR` |
+| Resolution | `2160p`, `1080p`, `720p`, `576p`, `480p`, `360p` |
+| Video | `x265 HEVC`, `HEVC`, `x264 AVC`, `AVC`, `AV1`, `XviD`, `DivX` |
+| HDR | `DV`, `HDR10+`, `HDR10`, `HDR`, `10bit` |
+| Audio | `Atmos`, `TrueHD`, `DTS-HD MA`, `DTS-HD`, `DTS`, `DD+`, `DD`, `AAC`, `FLAC`, `OPUS`, `MP3` |
+| Channels | `7.1`, `6.1`, `5.1`, `2.0` |
+| Extra | `IMAX`, `60fps`, `3D`, `PROPER`, `REPACK`, `INTERNAL`, `LIMITED` |
+| Language | `Tamil`, `Telugu`, `Hindi`, `Malayalam`, `Kannada`, `English`, `Multi` |
+| Link type | `DDL` (direct link stream) |
+| Size and seeds | `7.4 GB`, `23 seeds` (text, no badge image) |
+
+**NEW** is plain text, not a badge. A stream shows `NEW` when the site topic for
+that release is recent:
+
+- both providers read the topic date from the 1tamilmv.de search page;
+- the torrent provider matches the release words of the magnet to the topic title;
+- the setting **Mark as NEW for (days)** sets the window, default 21 days; `Off`
+turns it off.
+
+If a badge set shows no picture for a word, the set has no badge for it. The
+word still shows as text.
+
+The sets themselves come from these links. Paste one in Nuvio under
+**Profile → Layout → Streams → Fusion badge URLs**:
+
+```
+https://raw.githubusercontent.com/jyotiprakash101/nuvio-badge-kit/main/obsidian.json
+https://raw.githubusercontent.com/leonevz/Elite-Badges/main/badges.json
+```
+
 ## When the 1tamilmv domain changes
 
 The site changes the part after the dot now and then. It keeps the old ones

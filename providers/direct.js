@@ -244,10 +244,24 @@ function qualityOf(text) {
 function hdrOf(t) {
   var s = String(t || "");
   var out = [];
-  if (/\bdv\b|dolby[ ._-]?vision/i.test(s)) out.push("DV");
+  if (/\bdv\b|dovi|dolby[ ._-]?vision/i.test(s)) out.push("DV");
   if (/hdr10\+/i.test(s)) out.push("HDR10+");
+  else if (/hdr10/i.test(s)) out.push("HDR10");
   else if (/\bhdr\b/i.test(s)) out.push("HDR");
   if (/10\s*-?\s*bit/i.test(s)) out.push("10bit");
+  return out;
+}
+
+function extraFlagsOf(t) {
+  var s = String(t || "");
+  var out = [];
+  if (/\bimax\b/i.test(s)) out.push("IMAX");
+  if (/\b(?:hfr|(?:48|60|120)\s*fps)\b/i.test(s)) out.push("60fps");
+  if (/\bproper\b/i.test(s)) out.push("PROPER");
+  if (/\brepack\d?\b/i.test(s)) out.push("REPACK");
+  if (/\binternal\b/i.test(s)) out.push("INTERNAL");
+  if (/\blimited\b/i.test(s)) out.push("LIMITED");
+  if (/\b3d\b/i.test(s)) out.push("3D");
   return out;
 }
 
@@ -348,9 +362,13 @@ function parseSearchResults(html, domain) {
     var url = href.split("&do=")[0];
     if (url.indexOf("http") !== 0) url = domain + (url.charAt(0) === "/" ? "" : "/") + url;
     if (url.indexOf("/forums/topic/") < 0) continue;
-    var around = html.slice(m.index, m.index + 1200);
+    var around = html.slice(m.index, m.index + 2500);
     var status = firstMatch(/class=["'][^"']*ipsStreamItem_status[^"']*["'][^>]*>([\s\S]*?)<\/p>/i, around);
-    items.push({ title: title, url: url, forum: stripTags(status) });
+    var stamp =
+      firstMatch(/<time[^>]*datetime="([^"]+)"/i, around) ||
+      firstMatch(/<time[^>]*datetime='([^']+)'/i, around);
+    var when = stamp ? Date.parse(stamp) : NaN;
+    items.push({ title: title, url: url, forum: stripTags(status), date: isNaN(when) ? 0 : when });
   }
   return items;
 }
@@ -624,6 +642,7 @@ async function getStreams(tmdbId, mediaType, season, episode) {
     var maxTopics = optInt(cfg.maxTopics, 3, 1, 6);
     var maxDirect = optInt(cfg.maxDirect, 4, 1, 12);
     var maxStreams = optInt(cfg.maxStreams, 40, 5, 100);
+    var newDays = optInt(cfg.newDays, 21, 0, 90);
 
     var meta = await tmdbMeta(tmdbId, mediaType);
     if (!meta || !meta.title) {
@@ -686,7 +705,13 @@ async function getStreams(tmdbId, mediaType, season, episode) {
         var audio = audioOf(blend);
         var channels = channelsOf(blend);
         var hdr = hdrOf(blend);
+        var flags = extraFlagsOf(blend);
         var langs = languageOf(blend);
+        var isNew = !!(
+          newDays > 0 &&
+          topics[i].date &&
+          topics[i].date > now() - newDays * 86400000
+        );
         var stype = fileKind(releaseName, file.url);
         var fileName = releaseName;
         if (!fileName || fileName.length < 3) fileName = meta.title || "1tamilmv";
@@ -698,11 +723,17 @@ async function getStreams(tmdbId, mediaType, season, episode) {
         if (codec) extra.push(codec);
         if (audio) extra.push(audio + (channels ? " " + channels : ""));
         if (hdr.length) extra.push(hdr.join(" "));
+        if (flags.length) extra.push(flags.join(" "));
+        if (langs.length) extra.push(langs.join(" "));
         if (size) extra.push(size);
 
+        var dTitle = streamTitle(meta, mediaType, season, episode, quality, extra);
+        if (isNew) dTitle = dTitle.replace(" • ", " • NEW • ");
+        dTitle += " • DDL";
+
         streams.push({
-          name: "1TamilMV Direct • " + quality,
-          title: streamTitle(meta, mediaType, season, episode, quality, extra),
+          name: "1TamilMV Direct • " + quality + (isNew ? " • NEW" : ""),
+          title: dTitle,
           url: file.url,
           quality: quality,
           size: size,
@@ -770,6 +801,19 @@ function onSettings() {
         { label: "2", value: "2" },
         { label: "3", value: "3" },
         { label: "5 (slow)", value: "5" },
+      ],
+    },
+    {
+      type: "select",
+      key: "newDays",
+      label: "Mark as NEW for (days)",
+      defaultValue: "21",
+      options: [
+        { label: "Off", value: "0" },
+        { label: "7 days", value: "7" },
+        { label: "14 days", value: "14" },
+        { label: "21 days", value: "21" },
+        { label: "30 days", value: "30" },
       ],
     },
     { type: "text", key: "tmdbKey", label: "TMDB API key (optional)", placeholder: "leave empty to use the app key" },
