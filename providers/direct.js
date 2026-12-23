@@ -15,7 +15,19 @@
  */
 
 var DEFAULT_DOMAIN = "https://www.1tamilmv.de";
-var MIRRORS = ["https://www.1tamilmv.de", "https://www.1tamilmv.fi"];
+// The site moves to a new suffix now and then. The old ones usually redirect
+// to the live one, so this list is tried in order and the final URL is used.
+// Add a new address here when the site announces one.
+var MIRRORS = [
+  "https://www.1tamilmv.de",
+  "https://www.1tamilmv.fr",
+  "https://www.1tamilmv.ing",
+  "https://www.1tamilmv.fi",
+  "https://www.1tamilmv.xyz",
+  "https://www.1tamilmv.us",
+  "https://www.1tamilmv.vip",
+  "https://www.1tamilmv.tv",
+];
 var TMDB_FALLBACK_KEY = "439c478a771f35c05022f9feabcca01c";
 var USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
@@ -557,16 +569,49 @@ async function resolveDirect(url, domain) {
 
 /* ---------------------------------------------------------------- domain */
 
+function originOf(url) {
+  var m = /^https?:\/\/[^\/]+/i.exec(String(url || ""));
+  return m ? m[0].replace(/\/+$/, "") : "";
+}
+
+function looksLikeForum(html) {
+  var t = String(html || "");
+  if (t.length < 5000) return false;
+  if (/\/forums\//i.test(t)) return true;
+  return /ipsLayout|ipsType_|invisioncommunity/i.test(t);
+}
+
+async function tryDomain(url) {
+  if (!/^https?:\/\//.test(url)) return "";
+  var page = await httpGet(url.replace(/\/+$/, "") + "/");
+  if (!page) return "";
+  if (!looksLikeForum(page.text)) {
+    log("not the forum:", url);
+    return "";
+  }
+  // Use the address the site finally landed on, after any redirect.
+  return originOf(page.url) || url.replace(/\/+$/, "");
+}
+
 async function pickDomain() {
   var cfg = settings();
-  if (cfg.domain && /^https?:\/\//.test(String(cfg.domain))) return String(cfg.domain).replace(/\/+$/, "");
-  var page = await httpGet(DEFAULT_DOMAIN + "/");
-  if (page) return DEFAULT_DOMAIN;
-  for (var i = 1; i < MIRRORS.length; i++) {
+  var tried = {};
+  var list = [];
+  if (cfg.domain && /^https?:\/\//.test(String(cfg.domain))) list.push(String(cfg.domain));
+  for (var m = 0; m < MIRRORS.length; m++) list.push(MIRRORS[m]);
+
+  for (var i = 0; i < list.length && i < 6; i++) {
+    var base = list[i].replace(/\/+$/, "");
+    if (tried[base]) continue;
+    tried[base] = true;
     if (budgetLeft() < 15000) break;
-    var alt = await httpGet(MIRRORS[i] + "/");
-    if (alt) return MIRRORS[i];
+    var found = await tryDomain(base);
+    if (found) {
+      if (found.replace(/\/+$/, "") !== base) log("domain moved:", base, "->", found);
+      return found;
+    }
   }
+  if (cfg.domain && /^https?:\/\//.test(String(cfg.domain))) return String(cfg.domain).replace(/\/+$/, "");
   return DEFAULT_DOMAIN;
 }
 
@@ -693,11 +738,14 @@ function onSettings() {
     {
       type: "select",
       key: "domain",
-      label: "Site domain",
+      label: "Site domain (auto if it fails)",
       defaultValue: DEFAULT_DOMAIN,
       options: [
         { label: "1tamilmv.de", value: "https://www.1tamilmv.de" },
+        { label: "1tamilmv.fr", value: "https://www.1tamilmv.fr" },
+        { label: "1tamilmv.ing", value: "https://www.1tamilmv.ing" },
         { label: "1tamilmv.fi", value: "https://www.1tamilmv.fi" },
+        { label: "1tamilmv.xyz", value: "https://www.1tamilmv.xyz" },
       ],
     },
     {

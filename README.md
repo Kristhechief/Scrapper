@@ -74,6 +74,29 @@ Direct provider:
 | Topic pages to read | 3 | More pages give more files, take longer |
 | TMDB API key | empty | Leave empty to use the app key |
 
+## When the 1tamilmv domain changes
+
+The site changes the part after the dot now and then. It keeps the old ones
+pointing at the live site, so the direct provider now:
+
+1. tries your **Site domain** setting first;
+2. then tries the mirror list at the top of `providers/direct.js`;
+3. follows the redirect and uses the address the site lands on;
+4. checks that the answer is the forum, not a parking page.
+
+The primary provider (1TamilMV torrents) does not use the site at all, so a
+domain change never stops it.
+
+If the site stops answering on every mirror, do this:
+
+1. Open the new address in a browser and copy it.
+2. In Nuvio, open the **1TamilMV Direct** settings and type the new address in
+   **Site domain**. This needs no file change and works at once.
+3. For a permanent fix, add the new address to the `MIRRORS` list at the top of
+   `providers/direct.js`, then commit and push. Nuvio reads the provider file
+   from GitHub when it adds the repository, so remove the repository and add it
+   again after a push.
+
 ## Limits to know
 
 * A torrent stream needs Nuvio P2P or a debrid service. The direct links play in
