@@ -34,11 +34,17 @@ var MIRRORS = [
   "https://watchanimeworld.net",
 ];
 var TMDB_FALLBACK_KEY = "439c478a771f35c05022f9feabcca01c";
+// The Kartoons addon (kartoons.to) keeps the same anime catalog in one JSON
+// API. It is fast and it has the site's own season and episode numbers, so it
+// is used when the site search or the site players give nothing.
+var KARTOONS_API = "https://api.kartoons.to/api/stremio";
+var KARTOONS_REFERER = "https://kartoons.to/";
 var USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
 var DESKTOP_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 var BUDGET_MS = 45000;
+var HTTP_TIMEOUT_MS = 15000;
 var START = 0;
 
 function now() {
@@ -170,24 +176,41 @@ function b64decode(s) {
 
 /* ------------------------------------------------------------------ http */
 
-async function httpGet(url, referer) {
+async function httpGet(url, referer, minLen) {
+  var least = typeof minLen === "number" ? minLen : 200;
   var headers = {
     "User-Agent": DESKTOP_UA,
     Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
     "Accept-Language": "en-US,en;q=0.9",
   };
   if (referer) headers.Referer = referer;
+  var opts = { headers: headers, redirect: "follow" };
+  var timer = null;
+  var ctrl = null;
   try {
-    var res = await fetch(url, { headers: headers, redirect: "follow" });
+    if (typeof AbortController !== "undefined" && typeof setTimeout === "function") {
+      ctrl = new AbortController();
+      opts.signal = ctrl.signal;
+      timer = setTimeout(function () {
+        try {
+          ctrl.abort();
+        } catch (e) {}
+      }, HTTP_TIMEOUT_MS);
+    }
+  } catch (e) {}
+  try {
+    var res = await fetch(url, opts);
+    if (timer) clearTimeout(timer);
     if (!res || res.status === 0) return null;
     if (!res.ok) {
       log("HTTP", res.status, url);
       return null;
     }
     var text = await res.text();
-    if (!text || text.length < 200) return null;
+    if (!text || text.length < least) return null;
     return { text: text, url: res.url || url };
   } catch (e) {
+    if (timer) clearTimeout(timer);
     log("fetch error", url, e && e.message);
     return null;
   }
@@ -397,10 +420,9 @@ function scoreCard(card, meta, wantMovie) {
   return best;
 }
 
-async function searchSite(domain, meta, wantMovie) {
+function buildQueries(meta) {
   // Search the English names first: the site uses its own short titles
   // ("Shinchan" where TMDB says "Crayon Shin-chan").
-  var queries = [];
   var plain = [];
   var other = [];
   var seenTitle = {};
@@ -412,7 +434,7 @@ async function searchSite(domain, meta, wantMovie) {
     if (/^[\x20-\x7E]+$/.test(t)) plain.push(t);
     else other.push(t);
   }
-  queries = plain.concat(other).slice(0, 4);
+  var queries = plain.concat(other).slice(0, 4);
   // The site search needs every word, so also try the short forms:
   // "Pursuit of the Balls of Darkness" for a long movie title.
   var base = queries.slice(0, 3);
@@ -429,6 +451,11 @@ async function searchSite(domain, meta, wantMovie) {
     }
   }
   if (!queries.length && meta.title) queries.push(meta.title);
+  return queries;
+}
+
+async function searchSite(domain, meta, wantMovie) {
+  var queries = buildQueries(meta);
 
   var found = [];
   var seen = {};
@@ -782,6 +809,89 @@ function audioLanguages(master) {
   return out;
 }
 
+// Some players name the audio tracks only with a code ("hin", "tam").
+function audioCodes(master) {
+  var names = {
+    hin: "Hindi",
+    tam: "Tamil",
+    tel: "Telugu",
+    mal: "Malayalam",
+    kan: "Kannada",
+    ben: "Bengali",
+    mar: "Marathi",
+    eng: "English",
+    jpn: "Japanese",
+    kor: "Korean",
+    urd: "Urdu",
+  };
+  var out = [];
+  var seen = {};
+  var re = /LANGUAGE="([A-Za-z-]+)"/gi;
+  var m;
+  while ((m = re.exec(String(master || "")))) {
+    var code = m[1].toLowerCase().slice(0, 3);
+    var name = names[code] || m[1];
+    if (seen[name]) continue;
+    seen[name] = true;
+    out.push(name);
+  }
+  return out;
+}
+
+// A master playlist can hold more than one video size (1080p and 720p, for
+// example). List them all so the user sees every quality, not only the best.
+function masterVariants(master) {
+  var out = [];
+  var seen = {};
+  var re = /RESOLUTION=\d+x(\d+)/gi;
+  var m;
+  while ((m = re.exec(String(master || "")))) {
+    var h = parseInt(m[1], 10) || 0;
+    var q = "";
+    if (h >= 2000) q = "2160p";
+    else if (h >= 1000) q = "1080p";
+    else if (h >= 700) q = "720p";
+    else if (h >= 400) q = "480p";
+    else if (h) q = h + "p";
+    if (!q || seen[q]) continue;
+    seen[q] = true;
+    out.push({ quality: q, height: h });
+  }
+  out.sort(function (a, b) {
+    return b.height - a.height;
+  });
+  return out;
+}
+
+function qualityHeight(quality) {
+  var n = parseInt(String(quality || ""), 10);
+  return isNaN(n) ? 0 : n;
+}
+
+// One player link can offer several sizes. Make one card for each size.
+function expandPlayable(playable) {
+  var out = [];
+  var seen = {};
+  var variants = playable.variants || [];
+  for (var i = 0; i < variants.length; i++) {
+    var q = variants[i].quality;
+    if (!q || seen[q]) continue;
+    seen[q] = true;
+    // Each size gets its own URL, so the player does not merge the cards.
+    var url = playable.url;
+    if (variants.length > 1) url += (url.indexOf("?") >= 0 ? "&" : "?") + "q=" + encodeURIComponent(q);
+    out.push({
+      url: url,
+      kind: playable.kind,
+      languages: playable.languages,
+      quality: q,
+      language: playable.language || "",
+    });
+  }
+  if (!out.length) out.push(playable);
+  return out;
+}
+
 function masterQuality(master) {
   var best = 0;
   var re = /RESOLUTION=\d+x(\d+)/gi;
@@ -813,12 +923,13 @@ async function nekomuxResolve(playerUrl, pageUrl) {
   }
   if (!data || !data.url || data.ok === false) return null;
   var url = String(data.url).replace(/\\\//g, "/");
-  var out = { url: url, kind: /\.m3u8/i.test(url) ? "hls" : "mp4", languages: [], quality: "" };
+  var out = { url: url, kind: /\.m3u8/i.test(url) ? "hls" : "mp4", languages: [], quality: "", variants: [] };
   if (out.kind === "hls") {
     var master = await httpGet(url, origin + "/");
     if (master) {
       out.languages = audioLanguages(master.text);
       out.quality = masterQuality(master.text);
+      out.variants = masterVariants(master.text);
     }
   }
   return out;
@@ -952,7 +1063,15 @@ async function resolveNewPlayer(url, pageUrl) {
       var hlsUrl = originOf(url) + "/wp-json/zpp/v1/hls?id=" + hid;
       var master = await httpGet(hlsUrl, pageUrl);
       if (master && /#EXTM3U/i.test(master.text)) {
-        return [{ url: hlsUrl, kind: "hls", languages: audioLanguages(master.text), quality: masterQuality(master.text) }];
+        return [
+          {
+            url: hlsUrl,
+            kind: "hls",
+            languages: audioLanguages(master.text),
+            quality: masterQuality(master.text),
+            variants: masterVariants(master.text),
+          },
+        ];
       }
     }
   }
@@ -990,12 +1109,17 @@ async function streamsFromNewPage(html, pageUrl, label, siteTag, meta, domain, l
     if (budgetLeft() < 9000) break;
     var found = await resolveNewPlayer(urls[i], pageUrl);
     for (var k = 0; k < found.length && streams.length < limit; k++) {
-      var playable = found[k];
-      if (!playable || !playable.url || seen[playable.url]) continue;
-      seen[playable.url] = true;
-      streams.push(buildStream(meta, label, siteTag, playable.language || "", playable, pageUrl, domain));
+      var list = expandPlayable(found[k] || {});
+      for (var v = 0; v < list.length && streams.length < limit; v++) {
+        var playable = list[v];
+        if (!playable || !playable.url) continue;
+        var key = playable.url + "|" + (playable.quality || "");
+        if (seen[key]) continue;
+        seen[key] = true;
+        streams.push(buildStream(meta, label, siteTag, playable.language || "", playable, pageUrl, domain));
+      }
     }
-    // One working player is enough. The other ones are slow and often off.
+    // One working player is enough: the next ones are slow and often off.
     if (streams.length) break;
   }
   return streams;
@@ -1136,23 +1260,158 @@ async function streamsFromPage(html, pageUrl, label, siteTag, meta, domain, limi
   return streams;
 }
 
-/* ------------------------------------------------------------------ main */
+/* ------------------------------------------------------- kartoons catalog */
 
-async function getStreams(tmdbId, mediaType, season, episode) {
+// The Kartoons addon serves the same anime catalog as JSON. It is quick and
+// its episode numbers are the site's numbers, so it fills the gaps when the
+// site itself gives no playable link (for example its movie pages).
+async function kartoonsJson(path, token) {
+  var url = KARTOONS_API + path + (path.indexOf("?") >= 0 ? "&" : "?") + "token=" + encodeURIComponent(token);
+  var res = await httpGet(url, KARTOONS_REFERER, 20);
+  if (!res) return null;
   try {
-    START = now();
-    var cfg = settings();
-    var maxStreams = optInt(cfg.maxStreams, 6, 1, 20);
-    var wantsMovie = !isTv(mediaType);
-    var reqSeason = parseInt(season, 10) || 1;
-    var reqEpisode = parseInt(episode, 10) || 1;
+    return JSON.parse(res.text);
+  } catch (e) {
+    return null;
+  }
+}
 
-    var meta = await tmdbMeta(tmdbId, mediaType);
-    if (!meta || !meta.title) {
-      log("no TMDB metadata for", tmdbId);
+function pickKartoonsVideo(videos, season, episode, meta) {
+  var list = [];
+  var seen = {};
+  for (var i = 0; i < videos.length; i++) {
+    var v = videos[i] || {};
+    if (!v.id || seen[v.id]) continue;
+    var e = parseInt(v.episode, 10);
+    if (isNaN(e) || !e) continue;
+    var s = parseInt(v.season, 10);
+    if (isNaN(s)) s = 1;
+    seen[v.id] = true;
+    list.push({ season: s, episode: e, id: String(v.id), title: String(v.title || "") });
+  }
+  if (!list.length) return null;
+  list.sort(function (a, b) {
+    return a.season - b.season || a.episode - b.episode;
+  });
+  var k;
+  for (k = 0; k < list.length; k++) if (list[k].season === season && list[k].episode === episode) return list[k];
+
+  var total = 0;
+  for (k = 0; k < list.length; k++) if (list[k].season > 0 && list[k].season < season) total++;
+  total += episode;
+  if (total > 0 && list.length >= total && list[total - 1].season > 0) {
+    if (list[total - 1].episode === episode || total !== episode) return list[total - 1];
+  }
+
+  for (k = 0; k < list.length; k++) if (list[k].episode === episode) return list[k];
+  return null;
+}
+
+async function kartoonsStreams(meta, wantsMovie, season, episode, maxStreams) {
+  var cfg = settings();
+  var token = String(cfg.kartoonsToken || "").trim();
+  if (!token) {
+    log("kartoons: no token in settings, skip");
+    return [];
+  }
+  var type = wantsMovie ? "movie" : "series";
+  var catalog = wantsMovie ? "kartoons_movies" : "kartoons_shows";
+  var queries = buildQueries(meta).slice(0, 6);
+  var cards = [];
+  for (var q = 0; q < queries.length; q++) {
+    if (budgetLeft() < 16000) break;
+    if (q > 0 && cards.length && cards[0].score >= 35) break;
+    var data = await kartoonsJson(
+      "/catalog/" + type + "/" + catalog + "/search=" + encodeURIComponent(queries[q]) + ".json",
+      token
+    );
+    var metas = (data && data.metas) || [];
+    log("kartoons search:", queries[q], "->", metas.length, "cards");
+    for (var i = 0; i < metas.length; i++) {
+      var m = metas[i] || {};
+      if (!m.id || !m.name) continue;
+      var card = { title: String(m.name), id: String(m.id), kind: m.type === "movie" ? "movie" : "series" };
+      card.score = scoreCard(card, meta, wantsMovie);
+      if (card.score > 0) cards.push(card);
+    }
+    cards.sort(function (a, b) {
+      return b.score - a.score;
+    });
+  }
+  if (!cards.length) {
+    log("kartoons: no catalog match for", meta.title);
+    return [];
+  }
+  cards.sort(function (a, b) {
+    return b.score - a.score;
+  });
+  var best = cards[0];
+  log("kartoons match:", best.score, best.title, best.id);
+
+  var streamId = best.id;
+  var label = meta.title + (meta.year ? " (" + meta.year + ")" : "");
+  var siteTag = "Movie";
+
+  if (!wantsMovie) {
+    var md = await kartoonsJson("/meta/series/" + best.id + ".json", token);
+    var videos = md && md.meta && md.meta.videos;
+    if (!videos || !videos.length) {
+      log("kartoons: no episode list for", best.id);
       return [];
     }
+    var pick = pickKartoonsVideo(videos, season, episode, meta);
+    if (!pick) {
+      log("kartoons: no episode for", season + "x" + episode);
+      return [];
+    }
+    streamId = pick.id;
+    siteTag = pick.season + "x" + pick.episode;
+    label = meta.title + " " + siteTag;
+    log("kartoons episode:", siteTag, pick.title);
+  }
 
+  var sd = await kartoonsJson("/stream/" + type + "/" + encodeURIComponent(streamId) + ".json", token);
+  var list = (sd && sd.streams) || [];
+  if (!list.length) {
+    log("kartoons: no stream for", streamId);
+    return [];
+  }
+
+  var streams = [];
+  var seen = {};
+  for (var s = 0; s < list.length && streams.length < maxStreams; s++) {
+    if (budgetLeft() < 9000) break;
+    var item = list[s] || {};
+    var url = String(item.url || "");
+    if (!url) continue;
+    // The proxy link needs the token at playback time too.
+    if (!/[?&]token=/i.test(url)) url += (url.indexOf("?") >= 0 ? "&" : "?") + "token=" + encodeURIComponent(token);
+    if (seen[url]) continue;
+    seen[url] = true;
+    var master = await httpGet(url, KARTOONS_REFERER);
+    var langs = master ? audioCodes(master.text) : [];
+    var playable = {
+      url: url,
+      kind: /\.m3u8/i.test(url) ? "hls" : "mp4",
+      languages: langs,
+      quality: master ? masterQuality(master.text) : "",
+      variants: master ? masterVariants(master.text) : [],
+      language: langs.length > 2 ? "Multi Audio" : langs.join(" + "),
+    };
+    var parts = expandPlayable(playable);
+    for (var p = 0; p < parts.length && streams.length < maxStreams; p++) {
+      streams.push(buildStream(meta, label, siteTag, "", parts[p], KARTOONS_REFERER, KARTOONS_REFERER));
+    }
+  }
+  log("kartoons streams:", streams.length, "for", label);
+  if (streams[0]) log("kartoons sample:", streams[0].name.replace(/\n/g, " | "), "|", streams[0].url.slice(0, 70));
+  return streams;
+}
+
+/* ------------------------------------------------------------------ main */
+
+async function siteStreams(meta, wantsMovie, reqSeason, reqEpisode, maxStreams) {
+  try {
     var domain = await pickDomain();
     var matches = await searchSite(domain, meta, wantsMovie);
     if (!matches.length) {
@@ -1231,6 +1490,33 @@ async function getStreams(tmdbId, mediaType, season, episode) {
   }
 }
 
+async function getStreams(tmdbId, mediaType, season, episode) {
+  try {
+    START = now();
+    var cfg = settings();
+    var maxStreams = optInt(cfg.maxStreams, 6, 1, 20);
+    var wantsMovie = !isTv(mediaType);
+    var reqSeason = parseInt(season, 10) || 1;
+    var reqEpisode = parseInt(episode, 10) || 1;
+
+    var meta = await tmdbMeta(tmdbId, mediaType);
+    if (!meta || !meta.title) {
+      log("no TMDB metadata for", tmdbId);
+      return [];
+    }
+
+    var streams = await siteStreams(meta, wantsMovie, reqSeason, reqEpisode, maxStreams);
+    if (streams && streams.length) return streams;
+
+    log("site gave nothing, trying the kartoons catalog");
+    var fallback = await kartoonsStreams(meta, wantsMovie, reqSeason, reqEpisode, maxStreams);
+    return fallback || [];
+  } catch (e) {
+    log("error:", e && e.message);
+    return [];
+  }
+}
+
 /* -------------------------------------------------------------- settings */
 
 function onSettings() {
@@ -1258,6 +1544,12 @@ function onSettings() {
         { label: "6", value: "6" },
         { label: "10", value: "10" },
       ],
+    },
+    {
+      type: "text",
+      key: "kartoonsToken",
+      label: "Kartoons API token (optional)",
+      placeholder: "token from the kartoons addon link",
     },
     { type: "text", key: "tmdbKey", label: "TMDB API key (optional)", placeholder: "leave empty to use the app key" },
   ];

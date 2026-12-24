@@ -173,6 +173,28 @@ The site has two themes, and the provider reads both:
 One stream comes from each language the episode page lists (Hindi, Tamil,
 Telugu, English, Japanese), plus the site's main player.
 
+A player file can hold more than one video size. The provider lists every size
+as its own stream, so the parts screen shows `AnimeWorld 1080p ...` and
+`AnimeWorld 720p ...` side by side when the site file has both. If the site
+file has no 1080p version, no provider can make one: some old episodes are
+720p only.
+
+## AnimeWorld: the Kartoons catalog
+
+The Kartoons addon (`api.kartoons.to`) lists the same anime in a JSON catalog,
+with the site's own season and episode numbers. The provider uses it when the
+site itself gives no playable link, for example on some movie pages that the
+site cannot play. The catalog needs the token from your Kartoons addon link:
+
+1. Open Nuvio → **Settings → Plugins**, tap **AnimeWorld**.
+2. Paste the token into **Kartoons API token**. The token is the long text
+after `token=` in the Kartoons addon link.
+3. Save, then play the episode again.
+
+Without the token the provider still works: it reads the site only. Log lines
+start with `kartoons` when the provider uses the catalog, and start with
+`kartoons: no token in settings, skip` when the token is empty.
+
 ## AnimeWorld shows no sources
 
 The provider keeps `[AnimeWorld]` log lines. To read them, open Nuvio →
