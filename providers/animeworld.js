@@ -22,9 +22,17 @@
  * never throw, export getStreams on module.exports and globalThis.
  */
 
-var DEFAULT_DOMAIN = "https://watchanimeworld.one";
-// The site moves its address now and then. .top redirects to the live one.
-var MIRRORS = ["https://watchanimeworld.one", "https://watchanimeworld.top"];
+var DEFAULT_DOMAIN = "https://watchanimeworld.ro";
+// The site moves its address now and then, and it has two themes:
+//   .ro  the new theme (episode links /slug-season-1-episode-2/, nekomux player)
+//   .one the old theme (/series/slug/, zephyr and abyss players)
+// .top redirects to .one. All are tried; the first one that answers is used.
+var MIRRORS = [
+  "https://watchanimeworld.ro",
+  "https://watchanimeworld.one",
+  "https://watchanimeworld.top",
+  "https://watchanimeworld.net",
+];
 var TMDB_FALLBACK_KEY = "439c478a771f35c05022f9feabcca01c";
 var USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
@@ -245,7 +253,7 @@ async function tmdbMeta(tmdbId, mediaType) {
   if (original && norm(original) !== norm(title)) titles.push(original);
   var alt = data.alternative_titles || {};
   var list = alt.titles || alt.results || [];
-  for (var i = 0; i < list.length && titles.length < 5; i++) {
+  for (var i = 0; i < list.length && titles.length < 9; i++) {
     var t = list[i] && (list[i].title || list[i].name);
     if (t && titles.indexOf(t) < 0) titles.push(t);
   }
@@ -265,7 +273,7 @@ function looksLikeSite(html) {
   var t = String(html || "");
   if (t.length < 3000) return false;
   if (/wp-content|wp-admin|watchanimeworld/i.test(t)) return true;
-  return /entry-title|lnk-blk/i.test(t);
+  return /entry-title|lnk-blk|eplister|itemprop="url"/i.test(t);
 }
 
 async function pickDomain() {
@@ -301,16 +309,26 @@ function parseCards(html, domain) {
     var href =
       firstMatch(/<a\b[^>]*href="([^"]+)"[^>]*class="[^"]*lnk-blk/i, chunk) ||
       firstMatch(/<a\b[^>]*class="[^"]*lnk-blk[^"]*"[^>]*href="([^"]+)"/i, chunk) ||
+      firstMatch(/<a\b[^>]*href="([^"]+)"[^>]*itemprop="url"/i, chunk) ||
+      firstMatch(/<a\b[^>]*itemprop="url"[^>]*href="([^"]+)"/i, chunk) ||
       firstMatch(/<a\b[^>]*href="([^"]*\/(?:series|movies)\/[^"]+)"/i, chunk);
     if (!href) continue;
     var url = absoluteUrl(href, domain).split("#")[0];
-    if (!/\/(series|movies)\//i.test(url)) continue;
+    // Old theme: /series/slug/ or /movies/slug/. New theme: /slug/.
+    var oldShape = /\/(series|movies)\//i.test(url);
+    var newShape = /^https?:\/\/[^\/]+\/[^\/?#]+\/?$/i.test(url);
+    if (!oldShape && !newShape) continue;
     var title =
       stripTags(firstMatch(/<h2\b[^>]*class="[^"]*entry-title[^"]*"[^>]*>([\s\S]*?)<\/h2>/i, chunk)) ||
+      stripTags(firstMatch(/<h2\b[^>]*itemprop="headline"[^>]*>([\s\S]*?)<\/h2>/i, chunk)) ||
       stripTags(firstMatch(/<h3\b[^>]*>([\s\S]*?)<\/h3>/i, chunk)) ||
+      unescapeHtml(firstMatch(/<a\b[^>]*title="([^"]+)"/i, chunk)) ||
       stripTags(firstMatch(/<img\b[^>]*alt="([^"]*)"/i, chunk));
     if (!title) continue;
     var kind = /\/movies\//i.test(url) ? "movie" : "series";
+    var typez = firstMatch(/class="typez\s+([A-Za-z]+)"/i, chunk);
+    if (typez && /movie|ova|special|ona|music/i.test(typez)) kind = "movie";
+    else if (typez) kind = "series";
     out.push({ title: title.replace(/^Image\s+/i, "").trim(), url: url, kind: kind });
   }
   return out;
@@ -338,10 +356,26 @@ function scoreCard(card, meta, wantMovie) {
     else if (t.indexOf(name) >= 0) s = 35;
     else if (name.indexOf(t) === 0 && t.length > 6) s = 25;
     else {
+      // Long titles differ in small ways ("Crayon Shinchan the Movie: ..."
+      // against "Shinchan: ..."), so compare the useful words only.
+      var stop = { the: 1, of: 1, and: 1, in: 1, on: 1, to: 1, a: 1, an: 1, for: 1, with: 1, movie: 1 };
       var want = name.split(" ");
-      var hit = 0;
-      for (var w = 0; w < want.length; w++) if (want[w].length > 2 && t.indexOf(want[w]) >= 0) hit++;
-      if (hit && hit / want.length >= 0.7) s = 15;
+      var words = [];
+      for (var w = 0; w < want.length; w++) {
+        if (want[w].length > 2 && !stop[want[w]] && words.indexOf(want[w]) < 0) words.push(want[w]);
+      }
+      if (words.length) {
+        var hit = 0;
+        for (var h = 0; h < words.length; h++) if (t.indexOf(words[h]) >= 0) hit++;
+        if (hit && hit / words.length >= 0.6) s = 15 + Math.round((hit / words.length) * 10);
+      }
+    }
+    // "Shinchan" for "Crayon Shin-chan": compare with the spaces removed.
+    var ts = t.replace(/ /g, "");
+    var ns = name.replace(/ /g, "");
+    if (ts.length >= 5 && ns.length >= 5) {
+      if (ts === ns && 58 > s) s = 58;
+      else if ((ns.indexOf(ts) >= 0 || ts.indexOf(ns) >= 0) && 38 > s) s = 38;
     }
     if (s > best) best = s;
   }
@@ -364,18 +398,48 @@ function scoreCard(card, meta, wantMovie) {
 }
 
 async function searchSite(domain, meta, wantMovie) {
+  // Search the English names first: the site uses its own short titles
+  // ("Shinchan" where TMDB says "Crayon Shin-chan").
   var queries = [];
-  for (var i = 0; i < meta.titles.length && i < 3; i++) queries.push(meta.titles[i]);
-  if (meta.year && meta.title) queries.push(meta.title + " " + meta.year);
+  var plain = [];
+  var other = [];
+  var seenTitle = {};
+  for (var i = 0; i < meta.titles.length; i++) {
+    var t = String(meta.titles[i] || "").trim();
+    var key = norm(t);
+    if (!t || seenTitle[key]) continue;
+    seenTitle[key] = true;
+    if (/^[\x20-\x7E]+$/.test(t)) plain.push(t);
+    else other.push(t);
+  }
+  queries = plain.concat(other).slice(0, 4);
+  // The site search needs every word, so also try the short forms:
+  // "Pursuit of the Balls of Darkness" for a long movie title.
+  var base = queries.slice(0, 3);
+  for (var b = 0; b < base.length && queries.length < 9; b++) {
+    var parts = String(base[b]).split(":");
+    if (parts.length > 1) {
+      var tail = parts[parts.length - 1].trim();
+      if (tail && queries.indexOf(tail) < 0) queries.push(tail);
+    }
+    var words = String(base[b]).split(/\s+/);
+    if (words.length > 4) {
+      var short = words.slice(-3).join(" ");
+      if (short && queries.indexOf(short) < 0) queries.push(short);
+    }
+  }
+  if (!queries.length && meta.title) queries.push(meta.title);
 
   var found = [];
   var seen = {};
   for (var q = 0; q < queries.length; q++) {
     if (budgetLeft() < 28000) break;
+    if (q > 0 && found.length && found[0].score >= 35) break;
     if (found.length >= 8) break;
     var page = await httpGet(domain + "/?s=" + encodeURIComponent(queries[q]), domain + "/");
     if (!page) continue;
     var cards = parseCards(page.text, domain);
+    log("search:", queries[q], "->", cards.length, "cards");
     for (var k = 0; k < cards.length; k++) {
       if (seen[cards[k].url]) continue;
       seen[cards[k].url] = true;
@@ -516,6 +580,65 @@ async function pickEpisode(domain, seriesUrl, html, meta, season, episode) {
   return null;
 }
 
+/* ------------------------------------------------------- new site theme */
+
+// The new theme keeps every episode of every season on one series page,
+// already numbered the site's own way (for example 15x1 for Shinchan).
+function isNewTheme(html) {
+  var t = String(html || "");
+  return /class="[^"]*\beplister\b|id="pembed"|nekomux/i.test(t);
+}
+
+function parseNewEpisodes(html, domain) {
+  var out = [];
+  var seen = {};
+  var block = /<div class="eplister"[\s\S]*?<\/ul>/i.exec(String(html || ""));
+  var src = block ? block[0] : String(html || "");
+  var re = /<a\b[^>]*href="([^"]+)"[^>]*>([\s\S]{0,500}?)<\/a>/gi;
+  var m;
+  while ((m = re.exec(src))) {
+    var url = absoluteUrl(m[1], domain).split("#")[0];
+    if (!url || seen[url]) continue;
+    var inner = m[2];
+    var pair = /(\d+)\s*x\s*(\d+)/.exec(String(firstMatch(/<div class="epl-num">([\s\S]*?)<\/div>/i, inner) || stripTags(inner)));
+    var season = pair ? parseInt(pair[1], 10) : 0;
+    var episode = pair ? parseInt(pair[2], 10) : 0;
+    if (!pair) {
+      var sM = /-season-(\d+)-episode-(\d+)/i.exec(url);
+      var eM = /-episode-(\d+)/i.exec(url);
+      if (sM) {
+        season = parseInt(sM[1], 10);
+        episode = parseInt(sM[2], 10);
+      } else if (eM) {
+        season = 1;
+        episode = parseInt(eM[1], 10);
+      }
+    }
+    if (!episode) continue;
+    seen[url] = true;
+    out.push({
+      season: season,
+      episode: episode,
+      url: url,
+      title: stripTags(firstMatch(/<div class="epl-title">([\s\S]*?)<\/div>/i, inner)),
+    });
+  }
+  out.sort(function (a, b) {
+    return a.season - b.season || a.episode - b.episode;
+  });
+  return out;
+}
+
+function pickNewEpisode(eps, season, episode, meta) {
+  if (!eps || !eps.length) return null;
+  var i;
+  for (i = 0; i < eps.length; i++) if (eps[i].season === season && eps[i].episode === episode) return eps[i];
+  var target = absoluteTarget(meta, season, episode);
+  if (target > 0 && eps.length >= target) return eps[target - 1];
+  for (i = 0; i < eps.length; i++) if (eps[i].episode === episode) return eps[i];
+  return null;
+}
+
 /* --------------------------------------------------------------- players */
 
 function playerEntries(html, base) {
@@ -643,6 +766,241 @@ async function abyssResolve(playerUrl) {
   return "";
 }
 
+/* ---------------------------------------------- new theme player handles */
+
+function audioLanguages(master) {
+  var out = [];
+  var seen = {};
+  var re = /NAME="([^"]+)"[\s\S]{0,90}?LANGUAGE="([A-Za-z-]+)"/gi;
+  var m;
+  while ((m = re.exec(String(master || "")))) {
+    var name = m[1];
+    if (!name || seen[name]) continue;
+    seen[name] = true;
+    out.push(name);
+  }
+  return out;
+}
+
+function masterQuality(master) {
+  var best = 0;
+  var re = /RESOLUTION=\d+x(\d+)/gi;
+  var m;
+  while ((m = re.exec(String(master || "")))) {
+    var h = parseInt(m[1], 10) || 0;
+    if (h > best) best = h;
+  }
+  if (!best) return "";
+  if (best >= 2000) return "2160p";
+  if (best >= 1000) return "1080p";
+  if (best >= 700) return "720p";
+  if (best >= 400) return "480p";
+  return best + "p";
+}
+
+// player.nekomux.com/episode/<id> hands out one HLS master with every audio.
+async function nekomuxResolve(playerUrl, pageUrl) {
+  var id = firstMatch(/\/episode\/(\d+)/, playerUrl);
+  if (!id) return null;
+  var origin = originOf(playerUrl) || "https://player.nekomux.com";
+  var res = await httpGet(origin + "/episode/" + id + "/source", pageUrl);
+  if (!res) return null;
+  var data = null;
+  try {
+    data = JSON.parse(res.text);
+  } catch (e) {
+    return null;
+  }
+  if (!data || !data.url || data.ok === false) return null;
+  var url = String(data.url).replace(/\\\//g, "/");
+  var out = { url: url, kind: /\.m3u8/i.test(url) ? "hls" : "mp4", languages: [], quality: "" };
+  if (out.kind === "hls") {
+    var master = await httpGet(url, origin + "/");
+    if (master) {
+      out.languages = audioLanguages(master.text);
+      out.quality = masterQuality(master.text);
+    }
+  }
+  return out;
+}
+
+// Abyss keeps its list in a base64 blob that enc-dec.app decrypts.
+async function abyssDatasSources(blob) {
+  var dec = await httpPost("https://enc-dec.app/api/dec-abyss", JSON.stringify({ data: blob }), {
+    "Content-Type": "application/json",
+    Referer: "https://enc-dec.app/",
+    "User-Agent": DESKTOP_UA,
+  });
+  if (!dec) return "";
+  var payload = null;
+  try {
+    payload = JSON.parse(dec.text);
+  } catch (e) {
+    return "";
+  }
+  if (!payload) return "";
+  var sources = (payload.result && payload.result.sources) || payload.sources || [];
+  for (var i = 0; i < sources.length; i++) {
+    var src = sources[i] || {};
+    if (src.url && src.status !== false) return String(src.url).replace(/\\\//g, "/");
+  }
+  return "";
+}
+
+async function abyssPlayerResolve(playerUrl, pageUrl) {
+  var page = await httpGet(playerUrl, pageUrl);
+  if (!page) return null;
+  var blob = firstMatch(/const\s+datas\s*=\s*["']([A-Za-z0-9+/=\\]{20,})["']/, page.text);
+  if (blob) {
+    var url = await abyssDatasSources(blob);
+    if (url) return { url: url, kind: /\.m3u8/i.test(url) ? "hls" : "mp4", languages: [], quality: qualityOf(url) };
+  }
+  var cfg = firstMatch(/var\s+CONFIG\s*=\s*(\{[\s\S]*?\});/, page.text);
+  if (cfg) {
+    var conf = null;
+    try {
+      conf = JSON.parse(cfg);
+    } catch (e) {
+      conf = null;
+    }
+    var ready = (conf && conf.ready) || {};
+    for (var code in ready) {
+      if (!ready[code]) continue;
+      var sub = await httpGet("https://player.abyssplayer.com/" + encodeURIComponent(String(ready[code])), playerUrl);
+      if (!sub) continue;
+      var inner = firstMatch(/const\s+datas\s*=\s*["']([A-Za-z0-9+/=\\]{20,})["']/, sub.text);
+      if (!inner) continue;
+      var got = await abyssDatasSources(inner);
+      if (got) return { url: got, kind: /\.m3u8/i.test(got) ? "hls" : "mp4", languages: [], quality: qualityOf(got) };
+    }
+  }
+  return null;
+}
+
+// /wp-content/plugins/zephyrix-proxy-player/abyss-multilang.php?data=<json>
+// holds one entry per language, each with its own short player code.
+async function multilangStreams(url, pageUrl) {
+  var data = firstMatch(/[?&]data=([^&]+)/, url);
+  if (!data) return [];
+  var text = "";
+  try {
+    text = b64decode(decodeURIComponent(data));
+  } catch (e) {
+    text = "";
+  }
+  var list = null;
+  try {
+    list = JSON.parse(text);
+  } catch (e) {
+    return [];
+  }
+  if (!list || !list.length) return [];
+  var out = [];
+  for (var i = 0; i < list.length && i < 3; i++) {
+    if (budgetLeft() < 14000) break;
+    var item = list[i] || {};
+    var link = String(item.link || item.url || "");
+    if (!link) continue;
+    var player = /^https?:/i.test(link) ? link : "https://player.abyssplayer.com/" + encodeURIComponent(link);
+    var got = await abyssPlayerResolve(player, pageUrl);
+    if (!got) continue;
+    got.language = String(item.language || item.lang || "");
+    out.push(got);
+  }
+  return out;
+}
+
+function newPlayerUrls(html, pageUrl) {
+  var out = [];
+  var seen = {};
+  function add(raw) {
+    if (!raw) return;
+    var url = absoluteUrl(raw, pageUrl);
+    if (!url || seen[url]) return;
+    seen[url] = true;
+    out.push(url);
+  }
+  add(firstMatch(/<div id="pembed"[\s\S]{0,800}?<iframe\b[^>]*src="([^"]+)"/i, html));
+  var iframeRe = /<iframe\b([^>]*)>/gi;
+  var f;
+  while ((f = iframeRe.exec(String(html || "")))) {
+    add(firstMatch(/data-src="([^"]+)"/i, f[1]) || firstMatch(/src="([^"]+)"/i, f[1]));
+  }
+  var optRe = /<option\b[^>]*value="([A-Za-z0-9+/=]{20,})"/gi;
+  var o;
+  while ((o = optRe.exec(String(html || "")))) {
+    var decoded = "";
+    try {
+      decoded = b64decode(o[1]);
+    } catch (e) {
+      decoded = "";
+    }
+    if (decoded) add(firstMatch(/<iframe\b[^>]*src="([^"]+)"/i, decoded));
+  }
+  return out;
+}
+
+async function resolveNewPlayer(url, pageUrl) {
+  if (/nekomux/i.test(url)) {
+    var neko = await nekomuxResolve(url, pageUrl);
+    if (neko) return [neko];
+  }
+  if (/\/wp-json\/zpp\/v1\/play/i.test(url)) {
+    // Site-hosted player for the older movies: it asks for the playlist here.
+    var hid = firstMatch(/[?&]id=([A-Za-z0-9]+)/, url);
+    if (hid) {
+      var hlsUrl = originOf(url) + "/wp-json/zpp/v1/hls?id=" + hid;
+      var master = await httpGet(hlsUrl, pageUrl);
+      if (master && /#EXTM3U/i.test(master.text)) {
+        return [{ url: hlsUrl, kind: "hls", languages: audioLanguages(master.text), quality: masterQuality(master.text) }];
+      }
+    }
+  }
+  if (/abyss-multilang\.php/i.test(url)) {
+    var many = await multilangStreams(url, pageUrl);
+    if (many.length) return many;
+  }
+  if (/abyssplayer\.com/i.test(url)) {
+    var one = await abyssPlayerResolve(url, pageUrl);
+    if (one) return [one];
+  }
+  var old = await resolveLink(url, pageUrl);
+  if (old) return [old];
+  return [];
+}
+
+async function streamsFromNewPage(html, pageUrl, label, siteTag, meta, domain, limit) {
+  var urls = newPlayerUrls(html, pageUrl);
+  // Try the fast single-request players before the language-by-language ones.
+  urls.sort(function (a, b) {
+    return rank(a) - rank(b);
+  });
+  function rank(u) {
+    if (/nekomux/i.test(u)) return 0;
+    if (/player1\.php|zephyr|\/video\//i.test(u)) return 1;
+    return 2;
+  }
+  if (!urls.length) {
+    log("no player in", pageUrl);
+    return [];
+  }
+  var streams = [];
+  var seen = {};
+  for (var i = 0; i < urls.length && streams.length < limit; i++) {
+    if (budgetLeft() < 9000) break;
+    var found = await resolveNewPlayer(urls[i], pageUrl);
+    for (var k = 0; k < found.length && streams.length < limit; k++) {
+      var playable = found[k];
+      if (!playable || !playable.url || seen[playable.url]) continue;
+      seen[playable.url] = true;
+      streams.push(buildStream(meta, label, siteTag, playable.language || "", playable, pageUrl, domain));
+    }
+    // One working player is enough. The other ones are slow and often off.
+    if (streams.length) break;
+  }
+  return streams;
+}
+
 async function resolveLink(link, pageUrl) {
   var url = link;
   if (/\/video\/[A-Za-z0-9_-]+/i.test(url)) {
@@ -688,6 +1046,7 @@ function qualityOf(text) {
 
 function languageTag(name) {
   var t = String(name || "").toLowerCase();
+  if (/multi/.test(t)) return "multi";
   if (/hindi/.test(t)) return "hi";
   if (/tamil/.test(t)) return "ta";
   if (/telugu/.test(t)) return "te";
@@ -702,8 +1061,11 @@ function languageTag(name) {
 }
 
 function buildStream(meta, label, siteTag, language, playable, pageUrl, domain) {
-  var quality = qualityOf(playable.url) || "HD";
+  var quality = playable.quality || qualityOf(playable.url) || "HD";
   var lang = language || "";
+  if (!lang && playable.languages && playable.languages.length) {
+    lang = playable.languages.length > 2 ? "Multi Audio" : playable.languages.join(" + ");
+  }
   var headBits = ["AnimeWorld " + quality];
   if (lang) headBits.push(lang);
   if (siteTag && siteTag !== "Movie") headBits.push(siteTag);
@@ -717,10 +1079,15 @@ function buildStream(meta, label, siteTag, language, playable, pageUrl, domain) 
     Referer: pageUrl || domain + "/",
     Origin: domain,
   };
+  var descLines = [label];
+  if (playable.languages && playable.languages.length) descLines.push("Audio: " + playable.languages.join(", "));
+  else if (lang) descLines.push(lang);
+  descLines.push(siteTag);
+  descLines.push("AnimeWorld");
   return {
     name: name,
     title: titleBits.join(" - "),
-    description: label + "\n" + (lang ? lang + " | " : "") + siteTag + "\nAnimeWorld",
+    description: descLines.join("\n"),
     url: playable.url,
     quality: quality,
     size: "",
@@ -799,6 +1166,41 @@ async function getStreams(tmdbId, mediaType, season, episode) {
     if (!page) return [];
     var siteOrigin = originOf(page.url) || domain;
 
+    // New theme: one page holds every episode, already in site numbering.
+    if (isNewTheme(page.text)) {
+      var newEps = parseNewEpisodes(page.text, siteOrigin);
+      log("new theme:", newEps.length, "episodes on page");
+      var newPick = null;
+      var newTag = "";
+      if (wantsMovie) {
+        // A movie page often holds one entry for the movie itself.
+        newPick = newEps.length ? newEps[0] : null;
+        newTag = "Movie";
+      } else if (newEps.length) {
+        newPick = pickNewEpisode(newEps, reqSeason, reqEpisode, meta);
+        if (newPick) newTag = newPick.season + "x" + newPick.episode;
+        else {
+          log("no episode for", reqSeason + "x" + reqEpisode, "in", newEps.length, "site episodes");
+          return [];
+        }
+      } else {
+        log("no episode list on", page.url);
+        return [];
+      }
+      var newLabel = newTag === "Movie" ? meta.title + (meta.year ? " (" + meta.year + ")" : "") : meta.title + " " + newTag;
+      var newPage = page;
+      if (newPick) {
+        log("episode:", newTag, newPick.url);
+        if (budgetLeft() < 12000) return [];
+        newPage = await httpGet(newPick.url, page.url);
+        if (!newPage) return [];
+      }
+      var newStreams = await streamsFromNewPage(newPage.text, newPage.url, newLabel, newTag, meta, siteOrigin, maxStreams);
+      log("streams:", newStreams.length, "for", newLabel);
+      if (newStreams[0]) log("sample:", newStreams[0].name.replace(/\n/g, " | "), "|", newStreams[0].url.slice(0, 80));
+      return newStreams;
+    }
+
     if (best.kind === "movie") {
       var movieLabel = meta.title + (meta.year ? " (" + meta.year + ")" : "");
       var movieStreams = await streamsFromPage(page.text, page.url, movieLabel, "Movie", meta, siteOrigin, maxStreams);
@@ -840,8 +1242,10 @@ function onSettings() {
       label: "Site domain (auto if it fails)",
       defaultValue: DEFAULT_DOMAIN,
       options: [
+        { label: "watchanimeworld.ro", value: "https://watchanimeworld.ro" },
         { label: "watchanimeworld.one", value: "https://watchanimeworld.one" },
         { label: "watchanimeworld.top", value: "https://watchanimeworld.top" },
+        { label: "watchanimeworld.net", value: "https://watchanimeworld.net" },
       ],
     },
     {

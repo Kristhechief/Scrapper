@@ -6,7 +6,7 @@ Three providers for [Nuvio](https://nuvio.wiki).
 | --- | --- | --- |
 | **1TamilMV** (primary) | Torrentio | Magnet links for movies and episodes, with seeds, size and release badges |
 | **1TamilMV Direct** | 1tamilmv.de | Direct `.mkv` / `.mp4` links that play in the normal player |
-| **AnimeWorld** | watchanimeworld.one | Hindi, Tamil, Telugu, English and Japanese anime and anime movies, as HLS or MP4 links |
+| **AnimeWorld** | watchanimeworld.ro and .one | Hindi, Tamil, Telugu, English and Japanese anime and anime movies, as HLS or MP4 links |
 
 ## Files
 
@@ -14,7 +14,7 @@ Three providers for [Nuvio](https://nuvio.wiki).
 manifest.json            repository manifest (the URL you give Nuvio)
 providers/1tamilmv.js    primary provider: torrent magnets
 providers/direct.js      direct link provider: 1tamilmv.de files
-providers/animeworld.js  anime provider: watchanimeworld.one players
+providers/animeworld.js  anime provider: watchanimeworld players
 test/local.js            local runner that copies the Nuvio sandbox
 ```
 
@@ -71,7 +71,7 @@ AnimeWorld provider:
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| Site domain | `watchanimeworld.one` | Mirror to use |
+| Site domain | `watchanimeworld.ro` | Mirror to use (`.one` runs the old theme) |
 | Maximum results | 6 | Cap on returned player links |
 | TMDB API key | empty | Leave empty to use the app key |
 
@@ -163,8 +163,31 @@ name:   AnimeWorld 1080p • Hindi • 1x27 • DDL
 title:  A Couple of Cuckoos 1x27 - Hindi
 ```
 
+The site has two themes, and the provider reads both:
+
+* `.ro` (new): every episode of every season sits on one series page, already
+  numbered the site's way, and its player gives one HLS link with all audio
+  tracks. That link is named `Multi Audio`.
+* `.one` (old): `/series/<name>/`, season tabs, then the player iframes.
+
 One stream comes from each language the episode page lists (Hindi, Tamil,
 Telugu, English, Japanese), plus the site's main player.
+
+## AnimeWorld shows no sources
+
+The provider keeps `[AnimeWorld]` log lines. To read them, open Nuvio →
+**Settings → Plugins**, tap the **AnimeWorld** provider, then **Logs**. The
+**Test** button on the same screen runs one search and shows the lines.
+
+What the lines tell you:
+
+| Line | Meaning |
+| --- | --- |
+| `HTTP 403 ...` | Cloudflare refused this machine. Try the other site domain in the settings |
+| `search: ... -> 0 cards` | The site found no title with that name |
+| `no episode for 2x1 in 612 site episodes` | The show is on the site, the episode number is not |
+| `no player in <url>` | The episode page had no known player |
+| `no site match for <title>` | The best result was too far from the title you asked for |
 
 ## When the 1tamilmv domain changes
 
