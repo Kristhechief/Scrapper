@@ -376,14 +376,33 @@ async function getStreams(tmdbId, mediaType, season, episode) {
       titleBits.push(seeds + " seeds");
       if (indexer) titleBits.push(indexer);
 
-      var nameBits = ["1TamilMV", quality];
-      if (seeds) nameBits.push("👤 " + seeds);
+      // Nuvio shows `name` as the first line and `description` under it, the
+      // way the HdHub provider looks. Keep both short and on several lines.
+      var nameBits = ["1TamilMV " + quality];
+      if (size) nameBits.push("[Torrent] [💾 " + size + "]");
+
+      var descLines = [];
+      descLines.push(detail || baseTitle);
+      var tokenLine = [
+        source,
+        codec,
+        audio ? audio + (channels ? " " + channels : "") : channels,
+        hdr.join(" "),
+        flags.join(" "),
+      ].filter(Boolean).join(" | ");
+      if (tokenLine) descLines.push(tokenLine);
+      descLines.push(langs.length ? langs.join(" | ") : "Multi");
+      var footBits = [];
+      if (indexer) footBits.push(indexer);
+      if (seeds) footBits.push("👤 " + seeds);
+      if (footBits.length) descLines.push(footBits.join(" | "));
 
       var binge = ["1tamilmv", quality, source, codec, audio, channels].filter(Boolean).join("|");
 
       streams.push({
-        name: nameBits.join(" • "),
+        name: nameBits.join("\n"),
         title: titleBits.filter(Boolean).join(" • "),
+        description: descLines.join("\n"),
         url: buildMagnet(hash, fileName || rel.release),
         infoHash: hash,
         fileIdx: typeof s.fileIdx === "number" ? s.fileIdx : undefined,

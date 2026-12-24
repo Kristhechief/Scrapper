@@ -85,6 +85,20 @@ Each stream also keeps the full file name from the site in its `title`, next to
 the parsed words. The title shows the film or episode, the file name, the
 source, the codec, the audio, the size, the seeds and the indexer.
 
+Stream text follows the HdHub layout, because Nuvio shows `name` first and
+`description` under it:
+
+```
+name:        1TamilMV 1080p
+             [Torrent] [💾 2.58 GB]
+description: Maharaja.2024.1080p.WEB-DL.H264.AAC.mkv
+             WEB-DL | AAC
+             Tamil | English
+             1337x | 👤 109
+```
+
+The direct provider uses the same shape with `[DDL]` and the file host.
+
 Word pairs used (provider text on the left, badge on the right):
 
 | Group | Words in the stream |

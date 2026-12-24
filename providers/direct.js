@@ -726,9 +726,25 @@ async function getStreams(tmdbId, mediaType, season, episode) {
         if (releaseName && dTitle.indexOf(releaseName) < 0) dTitle += " • " + releaseName;
         dTitle += " • DDL";
 
+        // Nuvio shows `name` first, then `description`, like the HdHub provider.
+        var dNameBits = ["1TamilMV Direct " + quality];
+        if (size) dNameBits.push("[DDL] [💾 " + size + "]");
+        var dDesc = [fileName];
+        var dTokenLine = [
+          source,
+          codec,
+          audio ? audio + (channels ? " " + channels : "") : channels,
+          hdr.join(" "),
+          flags.join(" "),
+        ].filter(Boolean).join(" | ");
+        if (dTokenLine) dDesc.push(dTokenLine);
+        dDesc.push(langs.length ? langs.join(" | ") : "Multi");
+        dDesc.push(hostOf(file.url) + " | DDL");
+
         streams.push({
-          name: "1TamilMV Direct • " + quality,
+          name: dNameBits.join("\n"),
           title: dTitle,
+          description: dDesc.join("\n"),
           url: file.url,
           quality: quality,
           size: size,
