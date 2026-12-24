@@ -1,11 +1,12 @@
 # Nuvio plugins by Kristhechief
 
-Two providers for [Nuvio](https://nuvio.wiki).
+Three providers for [Nuvio](https://nuvio.wiki).
 
 | Provider | Source | Gives |
 | --- | --- | --- |
 | **1TamilMV** (primary) | Torrentio | Magnet links for movies and episodes, with seeds, size and release badges |
 | **1TamilMV Direct** | 1tamilmv.de | Direct `.mkv` / `.mp4` links that play in the normal player |
+| **AnimeWorld** | watchanimeworld.one | Hindi, Tamil, Telugu, English and Japanese anime and anime movies, as HLS or MP4 links |
 
 ## Files
 
@@ -13,6 +14,7 @@ Two providers for [Nuvio](https://nuvio.wiki).
 manifest.json            repository manifest (the URL you give Nuvio)
 providers/1tamilmv.js    primary provider: torrent magnets
 providers/direct.js      direct link provider: 1tamilmv.de files
+providers/animeworld.js  anime provider: watchanimeworld.one players
 test/local.js            local runner that copies the Nuvio sandbox
 ```
 
@@ -52,7 +54,7 @@ the same words to that set.
 * `fetch` only, then regex parsing (no cheerio)
 * `getStreams` never throws; it returns `[]` on any error
 * `getStreams` is set on `module.exports`, `globalThis` and `global`
-* a 30 s (primary) or 35 s (direct) budget inside the app's 60 s limit
+* a 30 s (primary), 35 s (direct) or 45 s (anime) budget inside the app's 60 s limit
 * `title` holds the year for a movie and `SxxExx` for an episode, so Nuvio can
   score the stream
 
@@ -63,6 +65,14 @@ Primary provider:
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | Maximum results | 25 | Cap on returned magnets |
+| TMDB API key | empty | Leave empty to use the app key |
+
+AnimeWorld provider:
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| Site domain | `watchanimeworld.one` | Mirror to use |
+| Maximum results | 6 | Cap on returned player links |
 | TMDB API key | empty | Leave empty to use the app key |
 
 Direct provider:
@@ -133,6 +143,29 @@ https://raw.githubusercontent.com/jyotiprakash101/nuvio-badge-kit/main/obsidian.
 https://raw.githubusercontent.com/leonevz/Elite-Badges/main/badges.json
 ```
 
+## AnimeWorld: season and episode numbers
+
+AnimeWorld numbers its episodes in its own way. One long season holds every
+episode (`1x150`), while TMDB and the other catalogs split the same show into
+several seasons. The provider keeps the site numbers and maps the request to
+them:
+
+1. If the site has the same season and episode, it uses it.
+2. If not, it counts episodes across the site seasons, oldest first, and takes
+   that position. That is the number a viewer counts: season 2, episode 3 of a
+   24 episode first season is `1x27` on a site with one long season.
+
+The site number sits in the stream text, so you see what you play:
+
+```
+name:   AnimeWorld 1080p • Hindi • 1x27 • DDL
+        A Couple of Cuckoos 1x27
+title:  A Couple of Cuckoos 1x27 - Hindi
+```
+
+One stream comes from each language the episode page lists (Hindi, Tamil,
+Telugu, English, Japanese), plus the site's main player.
+
 ## When the 1tamilmv domain changes
 
 The site changes the part after the dot now and then. It keeps the old ones
@@ -174,6 +207,8 @@ If the site stops answering on every mirror, do this:
 node test/local.js providers/1tamilmv.js 157336 movie
 node test/local.js providers/1tamilmv.js 343170 tv 1 1
 node test/local.js providers/direct.js 157336 movie
+node test/local.js providers/animeworld.js 129552 tv 2 3
+node test/local.js providers/animeworld.js 129552 tv 1 27
 ```
 
 The runner wraps the file in a function, gives it no `module`, no `require` and
