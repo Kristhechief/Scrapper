@@ -41,7 +41,7 @@ Nuvio reads a stream for badges from `name`, `title`, `description` and
 * the size in `size`, the seed count in `seeders`
 * `behaviorHints.filename` holds the real file name, which Nuvio also reads
 
-Example title: `Interstellar (2014) • BluRay • x265 HEVC • DTS-HD MA 5.1 • HDR • 33.34 GB • 160 seeds • RARBG`
+Example title: `Interstellar.2014.BluRay.x265.HEVC.DTS-HD.MA.5.1.HDR-GRP.mkv - 33.34 GB`
 
 If your Nuvio build uses a custom badge set (**Settings → Stream badges**), add
 the same words to that set.
@@ -82,11 +82,11 @@ they know. The provider does not draw anything. It only puts the right words in
 from `nuvio-badge-kit` and `Elite-Badges`.
 
 Each stream also keeps the full file name from the site in its `title`, next to
-the parsed words. The title shows the film or episode, the file name, the
-source, the codec, the audio, the size, the seeds and the indexer.
+the size. The title is one plain line, with no separators, so Nuvio can read the
+words in it: `Maharaja.2024.1080p.WEB-DL.H264.AAC.mkv - 2.58 GB`.
 
 Stream text follows the HdHub layout, because Nuvio shows `name` first and
-`description` under it:
+the details under it:
 
 ```
 name:        1TamilMV 1080p

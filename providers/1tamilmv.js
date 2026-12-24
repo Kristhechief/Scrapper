@@ -364,25 +364,17 @@ async function getStreams(tmdbId, mediaType, season, episode) {
       // The file name holds the full release words that the site shows.
       // Keep it in the title, so Nuvio shows the release and its badges.
       var detail = fileName || rel.release || "";
-      var titleBits = [baseTitle];
-      if (detail && detail !== baseTitle) titleBits.push(detail);
-      if (source) titleBits.push(source);
-      if (codec) titleBits.push(codec);
-      if (audio) titleBits.push(audio + (channels ? " " + channels : ""));
-      if (hdr.length) titleBits.push(hdr.join(" "));
-      if (flags.length) titleBits.push(flags.join(" "));
-      if (langs.length) titleBits.push(langs.join(" "));
-      if (size) titleBits.push(size);
-      titleBits.push(seeds + " seeds");
-      if (indexer) titleBits.push(indexer);
-
-      // Nuvio shows `name` as the first line and `description` under it, the
-      // way the HdHub provider looks. Keep both short and on several lines.
+      // Nuvio shows `name` as the first line and a details block under it, the
+      // way the HdHub provider looks. The title stays a plain release name,
+      // like the site writes it, so Nuvio can read the words in it.
       var nameBits = ["1TamilMV " + quality];
       if (size) nameBits.push("[Torrent] [💾 " + size + "]");
 
+      var siteName = detail || rel.release || baseTitle;
+      var plainTitle = siteName + (size ? " - " + size : "");
+
       var descLines = [];
-      descLines.push(detail || baseTitle);
+      descLines.push(siteName);
       var tokenLine = [
         source,
         codec,
@@ -401,7 +393,7 @@ async function getStreams(tmdbId, mediaType, season, episode) {
 
       streams.push({
         name: nameBits.join("\n"),
-        title: titleBits.filter(Boolean).join(" • "),
+        title: plainTitle,
         description: descLines.join("\n"),
         url: buildMagnet(hash, fileName || rel.release),
         infoHash: hash,

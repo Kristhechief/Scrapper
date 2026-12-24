@@ -1,6 +1,6 @@
 {
   "name": "1TamilMV",
-  "version": "1.3.3",
+  "version": "1.3.4",
   "description": "Tamil, Telugu, Hindi, Malayalam and Kannada movies and series: torrent magnets and direct links",
   "author": "Freebuff",
   "scrapers": [
@@ -8,7 +8,7 @@
       "id": "1tamilmv",
       "name": "1TamilMV",
       "description": "Torrent magnet links with seeds, size, quality, codec and audio badges, played by the Nuvio P2P engine or a debrid service",
-      "version": "1.3.3",
+      "version": "1.3.4",
       "author": "Freebuff",
       "supportedTypes": ["movie", "tv"],
       "filename": "providers/1tamilmv.js",
@@ -22,7 +22,7 @@
       "id": "1tamilmv-direct",
       "name": "1TamilMV Direct",
       "description": "Direct .mkv and .mp4 links from 1tamilmv.de that play in the normal Nuvio player",
-      "version": "1.3.3",
+      "version": "1.3.4",
       "author": "Freebuff",
       "supportedTypes": ["movie", "tv"],
       "filename": "providers/direct.js",
