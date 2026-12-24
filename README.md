@@ -82,18 +82,21 @@ they know. The provider does not draw anything. It only puts the right words in
 from `nuvio-badge-kit` and `Elite-Badges`.
 
 Each stream also keeps the full file name from the site in its `title`, next to
-the size. The title is one plain line, with no separators, so Nuvio can read the
-words in it: `Maharaja.2024.1080p.WEB-DL.H264.AAC.mkv - 2.58 GB`.
+the size and the seed count. The title is one plain line, so Nuvio can read the
+words in it: `Maharaja.2024.1080p.WEB-DL.H264.AAC.mkv - 2.58 GB - 👤 109`.
 
-Stream text follows the HdHub layout, because Nuvio shows `name` first and
-the details under it:
+A plugin stream loses some fields on the way into Nuvio: the app keeps `name`,
+`title`, `quality`, `size` and `language`, and builds its own line from
+`quality • size • language`. It drops `description`, `seeders` and
+`behaviorHints`. So the badge words and the seed count sit in the first line of
+`name` and in `title` as text:
 
 ```
-name:        1TamilMV 1080p • 2.58 GB
+name:        1TamilMV 1080p • WEB-DL • 👤 109 • 2.58 GB • x264 AVC • DD+ 5.1
              Maharaja.2024.1080p.WEB-DL.H264.AAC.mkv
-title:       Maharaja.2024.1080p.WEB-DL.H264.AAC.mkv - 2.58 GB
+title:       Maharaja.2024.1080p.WEB-DL.H264.AAC.mkv - 2.58 GB - 👤 109
 description: Maharaja.2024.1080p.WEB-DL.H264.AAC.mkv
-             WEB-DL | AAC
+             WEB-DL | x264 AVC | DD+ 5.1
              Tamil | English
              1337x | 👤 109
 ```
@@ -117,7 +120,7 @@ Word pairs used (provider text on the left, badge on the right):
 | Extra | `IMAX`, `60fps`, `3D`, `PROPER`, `REPACK`, `INTERNAL`, `LIMITED` |
 | Language | `Tamil`, `Telugu`, `Hindi`, `Malayalam`, `Kannada`, `English`, `Multi` |
 | Link type | `DDL` (direct link stream) |
-| Size and seeds | `7.4 GB`, `23 seeds` (text, no badge image) |
+| Size and seeds | `7.4 GB`, `👤 23` (text, no badge image) |
 
 If a badge set shows no picture for a word, the set has no badge for it. The
 word still shows as text.

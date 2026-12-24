@@ -53,5 +53,6 @@ if (typeof sandbox.getStreams !== "function") {
   console.log("\n=== " + (streams ? streams.length : 0) + " streams in " + ms + " ms ===");
   for (const s of streams || []) {
     console.log([s.type, s.quality, s.size, s.title, (s.url || "").slice(0, 100)].join(" | "));
+    console.log("    name: " + String(s.name || "").replace(/\n/g, "\\n"));
   }
 })();

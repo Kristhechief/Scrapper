@@ -368,11 +368,25 @@ async function getStreams(tmdbId, mediaType, season, episode) {
       // way the HdHub provider looks. The title stays a plain release name,
       // like the site writes it, so Nuvio can read the words in it.
       var siteName = detail || rel.release || baseTitle;
-      // Nuvio shows the `name` field first and reads it for badges. Keep the
-      // site file name on its own line there, with the size above it.
-      var nameBits = ["1TamilMV " + quality + (size ? " • " + size : "")];
+      // Nuvio keeps only name, title, quality, size and language from a plugin
+      // stream: it drops description, seeders and behaviorHints. So the badge
+      // words and the seed count go in the first line of `name`, which Nuvio
+      // always shows and reads, and again in `title`.
+      var headBits = ["1TamilMV " + quality];
+      if (source) headBits.push(source);
+      if (seeds) headBits.push("👤 " + seeds);
+      if (size) headBits.push(size);
+      if (codec) headBits.push(codec);
+      if (audio) headBits.push(audio + (channels ? " " + channels : ""));
+      else if (channels) headBits.push(channels);
+      if (hdr.length) headBits.push(hdr.join(" "));
+      if (flags.length) headBits.push(flags.join(" "));
+      var nameBits = [headBits.join(" • ")];
       nameBits.push(siteName);
-      var plainTitle = siteName + (size ? " - " + size : "");
+      var titleBits = [siteName];
+      if (size) titleBits.push(size);
+      if (seeds) titleBits.push("👤 " + seeds);
+      var plainTitle = titleBits.join(" - ");
 
       var descLines = [];
       descLines.push(siteName);

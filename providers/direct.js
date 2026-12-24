@@ -721,9 +721,20 @@ async function getStreams(tmdbId, mediaType, season, episode) {
         if (langs.length) extra.push(langs.join(" "));
         if (size) extra.push(size);
 
-        // Nuvio shows `name` first, then a details block, like the HdHub
-        // provider. The title stays a plain release name from the site.
-        var dNameBits = ["1TamilMV Direct " + quality + (size ? " • " + size : "")];
+        // Nuvio keeps only name, title, quality, size and language from a
+        // plugin stream: it drops description and behaviorHints. So the badge
+        // words go in the first line of `name`, which Nuvio always shows and
+        // reads, and again in `title`.
+        var dHeadBits = ["1TamilMV Direct " + quality];
+        if (source) dHeadBits.push(source);
+        if (size) dHeadBits.push(size);
+        if (codec) dHeadBits.push(codec);
+        if (audio) dHeadBits.push(audio + (channels ? " " + channels : ""));
+        else if (channels) dHeadBits.push(channels);
+        if (hdr.length) dHeadBits.push(hdr.join(" "));
+        if (flags.length) dHeadBits.push(flags.join(" "));
+        dHeadBits.push("DDL");
+        var dNameBits = [dHeadBits.join(" • ")];
         dNameBits.push(fileName);
         var dPlainTitle = fileName + (size ? " - " + size : "");
         var dDesc = [fileName];
