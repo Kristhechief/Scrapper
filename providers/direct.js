@@ -723,8 +723,8 @@ async function getStreams(tmdbId, mediaType, season, episode) {
 
         // Nuvio shows `name` first, then a details block, like the HdHub
         // provider. The title stays a plain release name from the site.
-        var dNameBits = ["1TamilMV Direct " + quality];
-        if (size) dNameBits.push("[DDL] [💾 " + size + "]");
+        var dNameBits = ["1TamilMV Direct " + quality + (size ? " • " + size : "")];
+        dNameBits.push(fileName);
         var dPlainTitle = fileName + (size ? " - " + size : "");
         var dDesc = [fileName];
         var dTokenLine = [

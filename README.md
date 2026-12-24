@@ -89,13 +89,18 @@ Stream text follows the HdHub layout, because Nuvio shows `name` first and
 the details under it:
 
 ```
-name:        1TamilMV 1080p
-             [Torrent] [💾 2.58 GB]
+name:        1TamilMV 1080p • 2.58 GB
+             Maharaja.2024.1080p.WEB-DL.H264.AAC.mkv
+title:       Maharaja.2024.1080p.WEB-DL.H264.AAC.mkv - 2.58 GB
 description: Maharaja.2024.1080p.WEB-DL.H264.AAC.mkv
              WEB-DL | AAC
              Tamil | English
              1337x | 👤 109
 ```
+
+The release file name sits in `name`, because Nuvio always shows that field
+and reads it for badges. `description` keeps the full block for the builds
+that show it.
 
 The direct provider uses the same shape with `[DDL]` and the file host.
 

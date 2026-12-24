@@ -367,10 +367,11 @@ async function getStreams(tmdbId, mediaType, season, episode) {
       // Nuvio shows `name` as the first line and a details block under it, the
       // way the HdHub provider looks. The title stays a plain release name,
       // like the site writes it, so Nuvio can read the words in it.
-      var nameBits = ["1TamilMV " + quality];
-      if (size) nameBits.push("[Torrent] [💾 " + size + "]");
-
       var siteName = detail || rel.release || baseTitle;
+      // Nuvio shows the `name` field first and reads it for badges. Keep the
+      // site file name on its own line there, with the size above it.
+      var nameBits = ["1TamilMV " + quality + (size ? " • " + size : "")];
+      nameBits.push(siteName);
       var plainTitle = siteName + (size ? " - " + size : "");
 
       var descLines = [];
