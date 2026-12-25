@@ -1,10 +1,11 @@
 # Nuvio plugins by Kristhechief
 
-Three providers for [Nuvio](https://nuvio.wiki).
+Four providers for [Nuvio](https://nuvio.wiki).
 
 | Provider | Source | Gives |
 | --- | --- | --- |
 | **1TamilMV** (primary) | Torrentio | Magnet links for movies and episodes, with seeds, size and release badges |
+| **Tamil** | 1tamilmv.de | The site's own magnet links, one card for each file the site posts |
 | **1TamilMV Direct** | 1tamilmv.de | Direct `.mkv` / `.mp4` links that play in the normal player |
 | **AnimeWorld** | watchanimeworld.ro and .one | Hindi, Tamil, Telugu, English and Japanese anime and anime movies, as HLS or MP4 links |
 
@@ -12,7 +13,8 @@ Three providers for [Nuvio](https://nuvio.wiki).
 
 ```
 manifest.json            repository manifest (the URL you give Nuvio)
-providers/1tamilmv.js    primary provider: torrent magnets
+providers/1tamilmv.js    primary provider: torrent magnets from Torrentio
+providers/tamil.js       site provider: torrent magnets from 1tamilmv.de topics
 providers/direct.js      direct link provider: 1tamilmv.de files
 providers/animeworld.js  anime provider: watchanimeworld players
 test/local.js            local runner that copies the Nuvio sandbox
@@ -24,7 +26,7 @@ test/local.js            local runner that copies the Nuvio sandbox
 2. Open Nuvio → **Settings → Content & Discovery → Plugins**.
 3. Choose **Add Repository** and paste the raw manifest URL, for example
    `https://raw.githubusercontent.com/Kristhechief/1tamilmv/main/manifest.json`.
-4. Enable both providers. Adding the repository alone does not turn a provider on.
+4. Enable the providers you want. Adding the repository alone does not turn a provider on.
 5. For the primary provider, turn on **P2P** in Nuvio, or add a debrid key.
 
 Only side-loaded Nuvio builds run plugins. Store builds have plugins turned off.
@@ -54,7 +56,7 @@ the same words to that set.
 * `fetch` only, then regex parsing (no cheerio)
 * `getStreams` never throws; it returns `[]` on any error
 * `getStreams` is set on `module.exports`, `globalThis` and `global`
-* a 30 s (primary), 35 s (direct) or 45 s (anime) budget inside the app's 60 s limit
+* a 30 s (primary), 35 s (Tamil and direct) or 45 s (anime) budget inside the app's 60 s limit
 * `title` holds the year for a movie and `SxxExx` for an episode, so Nuvio can
   score the stream
 
@@ -75,6 +77,15 @@ AnimeWorld provider:
 | Maximum results | 6 | Cap on returned player links |
 | TMDB API key | empty | Leave empty to use the app key |
 
+Tamil provider:
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| Site domain | `1tamilmv.de` | Mirror to use |
+| Topic pages to read | 4 | More pages give more files, take longer |
+| Maximum results | 40 | Cap on returned magnets |
+| TMDB API key | empty | Leave empty to use the app key |
+
 Direct provider:
 
 | Setting | Default | Meaning |
@@ -83,6 +94,26 @@ Direct provider:
 | Direct links to resolve | 4 | More links give more streams, take longer |
 | Topic pages to read | 3 | More pages give more files, take longer |
 | TMDB API key | empty | Leave empty to use the app key |
+
+## Tamil provider: the site's own torrents
+
+The primary provider reads Torrentio. Torrentio is fast, but the magnet may come
+from another tracker. The **Tamil** provider reads 1tamilmv.de itself:
+
+1. It asks TMDB for the title and the year.
+2. It searches the site and keeps the topics that match the title and the year.
+3. It opens up to four topic pages and reads every `magnet:` link in them.
+4. Each magnet becomes one stream card, with its own quality, size and codec.
+
+A topic that lists 2160p, 1080p and 720p files gives three or more cards. The
+provider reads the file name in the magnet (`dn`) and the size in bytes (`xl`),
+so the badges and the size are the same as the site page shows.
+
+For a TV title the site often uses its own season and episode numbers. An exact
+match comes first, but a near match stays in the list, because the site numbers
+can differ from TMDB.
+
+Log lines start with `[Tamil]`.
 
 ## Badges and stream text
 

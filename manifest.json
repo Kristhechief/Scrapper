@@ -1,6 +1,6 @@
 {
   "name": "1TamilMV",
-  "version": "1.4.2",
+  "version": "1.5.0",
   "description": "Tamil, Telugu, Hindi, Malayalam and Kannada movies and series, plus Hindi, Tamil, Telugu, English and Japanese anime",
   "author": "Freebuff",
   "scrapers": [
@@ -8,7 +8,7 @@
       "id": "1tamilmv",
       "name": "1TamilMV",
       "description": "Torrent magnet links with seeds, size, quality, codec and audio badges, played by the Nuvio P2P engine or a debrid service",
-      "version": "1.4.2",
+      "version": "1.5.0",
       "author": "Freebuff",
       "supportedTypes": [
         "movie",
@@ -36,7 +36,7 @@
       "id": "1tamilmv-direct",
       "name": "1TamilMV Direct",
       "description": "Direct .mkv and .mp4 links from 1tamilmv.de that play in the normal Nuvio player",
-      "version": "1.4.2",
+      "version": "1.5.0",
       "author": "Freebuff",
       "supportedTypes": [
         "movie",
@@ -64,7 +64,7 @@
       "id": "animeworld",
       "name": "AnimeWorld",
       "description": "Hindi, Tamil, Telugu, English and Japanese anime from watchanimeworld and the Kartoons catalog, with the site's own season and episode numbers and every quality the site file holds",
-      "version": "1.4.2",
+      "version": "1.5.0",
       "author": "Freebuff",
       "supportedTypes": [
         "movie",
@@ -84,6 +84,34 @@
         "te",
         "en",
         "ja"
+      ]
+    },
+    {
+      "id": "tamil",
+      "name": "Tamil",
+      "description": "Torrent magnets taken from the 1tamilmv.de topic pages themselves, one card for each file the site posts",
+      "version": "1.5.0",
+      "author": "Freebuff",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/tamil.js",
+      "enabled": true,
+      "hasSettings": true,
+      "formats": [
+        "mkv",
+        "mp4",
+        "torrent"
+      ],
+      "logo": "https://www.google.com/s2/favicons?domain=1tamilmv.de&sz=128",
+      "contentLanguage": [
+        "ta",
+        "te",
+        "hi",
+        "ml",
+        "kn",
+        "en"
       ]
     }
   ]
