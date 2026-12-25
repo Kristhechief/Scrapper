@@ -315,7 +315,7 @@ async function tmdbMeta(tmdbId, mediaType) {
   var year = date ? String(date).slice(0, 4) : "";
   var titles = [];
   if (title) titles.push(title);
-  if (original && norm(original) !== norm(title)) titles.push(original);
+  if (original && norm(original) && norm(original) !== norm(title)) titles.push(original);
   return { title: title || "", titles: titles, year: year, tv: tv };
 }
 
@@ -403,7 +403,11 @@ function scoreTopic(item, meta, season, episode) {
   var matched = t.indexOf(titleNorm) >= 0;
   if (!matched) {
     for (var a = 0; a < meta.titles.length; a++) {
-      if (t.indexOf(norm(meta.titles[a])) >= 0) {
+      var other = norm(meta.titles[a]);
+      // A name with no Latin letters becomes an empty string, and an empty
+      // string sits inside every title. Those names are skipped.
+      if (other.length < 3) continue;
+      if (t.indexOf(other) >= 0) {
         matched = true;
         break;
       }
@@ -466,6 +470,8 @@ function scoreTopic(item, meta, season, episode) {
   return score;
 }
 
+// The app stops a provider that is too slow, so the searches go out together
+// in small groups instead of one after the other.
 async function searchTopics(domain, meta, season, episode) {
   var title = meta.titles[0] || "";
   var queries = [];
@@ -482,18 +488,24 @@ async function searchTopics(domain, meta, season, episode) {
 
   var found = [];
   var seen = {};
-  for (var q = 0; q < queries.length; q++) {
-    if (budgetLeft() < 16000) break;
-    if (found.length >= 20) break;
-    var page = await httpGet(searchUrl(domain, queries[q]));
-    if (!page) continue;
-    var items = parseSearchResults(page.text, domain);
-    for (var k = 0; k < items.length; k++) {
-      var key = items[k].url.replace(/\/$/, "");
-      if (seen[key]) continue;
-      seen[key] = true;
-      items[k].score = scoreTopic(items[k], meta, season, episode);
-      if (items[k].score > 0) found.push(items[k]);
+  // One wave of searches. The app drops a provider that answers too late.
+  var waveQueries = queries.slice(0, 8);
+  if (budgetLeft() > 12000) {
+    var pages = await Promise.all(
+      waveQueries.map(function (qq) {
+        return httpGet(searchUrl(domain, qq));
+      })
+    );
+    for (var p = 0; p < pages.length; p++) {
+      if (!pages[p]) continue;
+      var items = parseSearchResults(pages[p].text, domain);
+      for (var k = 0; k < items.length; k++) {
+        var key = items[k].url.replace(/\/$/, "");
+        if (seen[key]) continue;
+        seen[key] = true;
+        items[k].score = scoreTopic(items[k], meta, season, episode);
+        if (items[k].score > 0) found.push(items[k]);
+      }
     }
   }
   found.sort(function (a, b) {
@@ -587,15 +599,27 @@ async function getStreams(tmdbId, mediaType, season, episode) {
     var streams = [];
     var usedHash = {};
     var topicsWithMagnets = 0;
-    for (var i = 0; i < topics.length && i < maxTopics; i++) {
-      if (budgetLeft() < 10000) break;
+
+    // Open the best topic pages at the same time. One wave of pages keeps the
+    // provider inside the app timeout.
+    var wave = topics.slice(0, maxTopics);
+    var pages = [];
+    if (wave.length && budgetLeft() > 10000) {
+      pages = await Promise.all(
+        wave.map(function (t) {
+          return httpGet(t.url, domain + "/");
+        })
+      );
+    }
+
+    for (var i = 0; i < wave.length; i++) {
       if (streams.length >= maxStreams) break;
-      if (topicsWithMagnets >= 2) break;
-      var page = await httpGet(topics[i].url, domain + "/");
+      if (topicsWithMagnets >= 3) break;
+      var page = pages[i];
       if (!page) continue;
       var magnets = parseMagnets(page.text);
       if (!magnets.length) {
-        log("no magnet in topic:", topics[i].title.slice(0, 60));
+        log("no magnet in topic:", wave[i].title.slice(0, 60));
         continue;
       }
       topicsWithMagnets++;
@@ -608,10 +632,10 @@ async function getStreams(tmdbId, mediaType, season, episode) {
         var fileName = cleanFileName(mg.name) || baseTitle;
         // The file name is the strongest source of badge words. The topic
         // title only fills the gaps, because it often names every quality.
-        var blend = fileName + " " + topics[i].title;
+        var blend = fileName + " " + wave[i].title;
         // A small file name often has no resolution. The topic title then
         // names every quality, so it only helps when it names one.
-        var topicHeights = topics[i].title.match(/\b(?:2160|1440|1080|720|576|480|360)p\b/gi) || [];
+        var topicHeights = wave[i].title.match(/\b(?:2160|1440|1080|720|576|480|360)p\b/gi) || [];
         var oneHeight = "";
         if (topicHeights.length) {
           oneHeight = topicHeights[0].toLowerCase();
@@ -692,7 +716,7 @@ async function getStreams(tmdbId, mediaType, season, episode) {
       return 0;
     });
 
-    log("streams:", streams.length, "from", domain, "for", meta.title);
+    log("streams:", streams.length, "from", domain, "for", meta.title, "in", now() - START, "ms");
     if (streams[0]) log("sample:", streams[0].name, "|", streams[0].title);
     return streams;
   } catch (e) {
