@@ -37,7 +37,9 @@ var TRACKERS = [
   "udp://exodus.desync.com:6969/announce",
   "udp://tracker.openbittorrent.com:6969/announce",
 ];
-var BUDGET_MS = 28000;
+// The Nuvio plugin runtime stops a scraper after 60 seconds, so this budget
+// stays under it and still leaves time for the mirror sites.
+var BUDGET_MS = 45000;
 var START = 0;
 var FAILS = 0;
 var PAGES_OK = 0;
@@ -117,7 +119,7 @@ async function httpGet(url, referer) {
   // ends that request, when the runtime has it.
   try {
     if (typeof AbortSignal !== "undefined" && AbortSignal && AbortSignal.timeout) {
-      opts.signal = AbortSignal.timeout(15000);
+      opts.signal = AbortSignal.timeout(20000);
     }
   } catch (e) {}
   try {
