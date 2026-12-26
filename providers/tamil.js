@@ -37,7 +37,7 @@ var TRACKERS = [
   "udp://exodus.desync.com:6969/announce",
   "udp://tracker.openbittorrent.com:6969/announce",
 ];
-var BUDGET_MS = 35000;
+var BUDGET_MS = 28000;
 var START = 0;
 var FAILS = 0;
 var PAGES_OK = 0;
@@ -112,8 +112,16 @@ async function httpGet(url, referer) {
     "Accept-Language": "en-US,en;q=0.9",
   };
   if (referer) headers.Referer = referer;
+  var opts = { headers: headers, redirect: "follow" };
+  // A site that never answers would hold the whole provider open. The signal
+  // ends that request, when the runtime has it.
   try {
-    var res = await fetch(url, { headers: headers, redirect: "follow" });
+    if (typeof AbortSignal !== "undefined" && AbortSignal && AbortSignal.timeout) {
+      opts.signal = AbortSignal.timeout(15000);
+    }
+  } catch (e) {}
+  try {
+    var res = await fetch(url, opts);
     if (!res || res.status === 0) return null;
     if (!res.ok) {
       FAILS++;
@@ -378,6 +386,9 @@ function parseSearchResults(html, domain) {
     var title = stripTags(am[2]);
     if (!title) continue;
     var url = href.split("&do=")[0];
+    // The site answers a topic URL without the last slash with a slow
+    // redirect, so the slash goes on here.
+    if (url.charAt(url.length - 1) !== "/") url += "/";
     if (url.indexOf("http") !== 0) url = domain + (url.charAt(0) === "/" ? "" : "/") + url;
     if (url.indexOf("/forums/topic/") < 0) continue;
     items.push({ title: title, url: url });
@@ -504,7 +515,7 @@ async function searchTopics(domain, meta, season, episode) {
   var seen = {};
   // One wave of searches. The app drops a provider that answers too late.
   var waveQueries = queries.slice(0, 8);
-  if (budgetLeft() > 12000) {
+  if (budgetLeft() > 4000) {
     var pages = await Promise.all(
       waveQueries.map(function (qq) {
         return httpGet(searchUrl(domain, qq));
@@ -587,7 +598,7 @@ async function getStreams(tmdbId, mediaType, season, episode) {
     }
     log("call:", String(tmdbId), String(mediaType), "s=" + String(season), "e=" + String(episode));
     var cfg = settings();
-    var maxTopics = optInt(cfg.maxTopics, 4, 1, 8);
+    var maxTopics = optInt(cfg.maxTopics, 8, 1, 12);
     var maxStreams = optInt(cfg.maxStreams, 40, 5, 100);
 
     var meta = await tmdbMeta(tmdbId, mediaType);
@@ -611,9 +622,9 @@ async function getStreams(tmdbId, mediaType, season, episode) {
     // that case, because most of them redirect to the live site.
     if (!topics.length && !PAGES_OK) {
       log("the site gave no page on", domain, FAILS, "errors - trying other mirrors");
-      for (var md = 0; md < MIRRORS.length && md < 4; md++) {
+      for (var md = 0; md < MIRRORS.length; md++) {
         if (MIRRORS[md] === domain) continue;
-        if (budgetLeft() < 10000) break;
+        if (budgetLeft() < 6000) break;
         var otherTopics = await searchTopics(MIRRORS[md], meta, season, episode);
         if (otherTopics.length) {
           domain = MIRRORS[md];
@@ -642,28 +653,20 @@ async function getStreams(tmdbId, mediaType, season, episode) {
     var streams = [];
     var usedHash = {};
     var topicsWithMagnets = 0;
+    var finished = false;
+    var release = null;
+    var early = new Promise(function (res) {
+      release = res;
+    });
 
-    // Open the best topic pages at the same time. One wave of pages keeps the
-    // provider inside the app timeout.
-    var wave = topics.slice(0, maxTopics);
-    var pages = [];
-    if (wave.length && budgetLeft() > 10000) {
-      pages = await Promise.all(
-        wave.map(function (t) {
-          return httpGet(t.url, domain + "/");
-        })
-      );
-    }
-
-    for (var i = 0; i < wave.length; i++) {
-      if (streams.length >= maxStreams) break;
-      if (topicsWithMagnets >= 3) break;
-      var page = pages[i];
-      if (!page) continue;
+    // Some posts carry only GDrive links and no magnet. So every topic page is
+    // read, and the answer goes back as soon as enough magnets are found.
+    function takePage(page, topicTitle) {
+      if (finished || !page) return;
       var magnets = parseMagnets(page.text);
       if (!magnets.length) {
-        log("no magnet in topic:", wave[i].title.slice(0, 60));
-        continue;
+        log("no magnet in topic:", topicTitle.slice(0, 60));
+        return;
       }
       topicsWithMagnets++;
 
@@ -675,10 +678,10 @@ async function getStreams(tmdbId, mediaType, season, episode) {
         var fileName = cleanFileName(mg.name) || baseTitle;
         // The file name is the strongest source of badge words. The topic
         // title only fills the gaps, because it often names every quality.
-        var blend = fileName + " " + wave[i].title;
+        var blend = fileName + " " + topicTitle;
         // A small file name often has no resolution. The topic title then
         // names every quality, so it only helps when it names one.
-        var topicHeights = wave[i].title.match(/\b(?:2160|1440|1080|720|576|480|360)p\b/gi) || [];
+        var topicHeights = topicTitle.match(/\b(?:2160|1440|1080|720|576|480|360)p\b/gi) || [];
         var oneHeight = "";
         if (topicHeights.length) {
           oneHeight = topicHeights[0].toLowerCase();
@@ -749,7 +752,26 @@ async function getStreams(tmdbId, mediaType, season, episode) {
           },
         });
       }
+
+      if (streams.length >= maxStreams || topicsWithMagnets >= 4) {
+        finished = true;
+        if (release) release();
+      }
     }
+
+    var wave = topics.slice(0, maxTopics);
+    log("opening", wave.length, "topic pages");
+    var jobs = wave.map(function (t) {
+      return httpGet(t.url, domain + "/").then(function (page) {
+        takePage(page, t.title);
+      });
+    });
+    var allPages = Promise.all(jobs).then(
+      function () {},
+      function () {}
+    );
+    await Promise.race([early, allPages]);
+    finished = true;
 
     streams.sort(function (a, b) {
       var order = { "2160p": 5, "1440p": 4, "1080p": 3, "720p": 2, "576p": 1, "480p": 1, "360p": 0 };
@@ -790,12 +812,11 @@ function onSettings() {
       type: "select",
       key: "maxTopics",
       label: "Topic pages to read",
-      defaultValue: "4",
+      defaultValue: "8",
       options: [
-        { label: "1 (fastest)", value: "1" },
-        { label: "2", value: "2" },
         { label: "4", value: "4" },
-        { label: "6 (slow)", value: "6" },
+        { label: "8", value: "8" },
+        { label: "12 (slower)", value: "12" },
       ],
     },
     {
