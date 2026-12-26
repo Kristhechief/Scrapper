@@ -39,6 +39,8 @@ var TRACKERS = [
 ];
 var BUDGET_MS = 35000;
 var START = 0;
+var FAILS = 0;
+var PAGES_OK = 0;
 
 function now() {
   return Date.now();
@@ -114,6 +116,7 @@ async function httpGet(url, referer) {
     var res = await fetch(url, { headers: headers, redirect: "follow" });
     if (!res || res.status === 0) return null;
     if (!res.ok) {
+      FAILS++;
       log("HTTP", res.status, url);
       return null;
     }
@@ -121,9 +124,20 @@ async function httpGet(url, referer) {
     if (!text || text.length < 200) return null;
     return { text: text, url: res.url || url };
   } catch (e) {
+    FAILS++;
     log("fetch error", url, e && e.message);
     return null;
   }
+}
+
+// Some players read only the info hash and drop a link that carries extra
+// hash fields. So the magnet is built again here from the hash alone.
+function buildMagnet(hash, name, trackers, bytes) {
+  var url = "magnet:?xt=urn:btih:" + hash + "&dn=" + encodeURIComponent(String(name || "video"));
+  if (bytes) url += "&xl=" + parseInt(bytes, 10);
+  var list = trackers && trackers.length ? trackers : TRACKERS;
+  for (var i = 0; i < list.length && i < 10; i++) url += "&tr=" + encodeURIComponent(list[i]);
+  return url;
 }
 
 async function tmdbJson(path) {
@@ -498,6 +512,7 @@ async function searchTopics(domain, meta, season, episode) {
     );
     for (var p = 0; p < pages.length; p++) {
       if (!pages[p]) continue;
+      PAGES_OK++;
       var items = parseSearchResults(pages[p].text, domain);
       for (var k = 0; k < items.length; k++) {
         var key = items[k].url.replace(/\/$/, "");
@@ -560,6 +575,17 @@ function cleanFileName(name) {
 async function getStreams(tmdbId, mediaType, season, episode) {
   try {
     START = now();
+    FAILS = 0;
+    PAGES_OK = 0;
+    // The app may send the request as one object instead of four values.
+    if (tmdbId && typeof tmdbId === "object") {
+      var req = tmdbId;
+      tmdbId = req.tmdbId || req.id || req.tmdb_id || req.imdbId || "";
+      mediaType = req.mediaType || req.type || req.media_type || mediaType;
+      season = req.season !== undefined ? req.season : season;
+      episode = req.episode !== undefined ? req.episode : episode;
+    }
+    log("call:", String(tmdbId), String(mediaType), "s=" + String(season), "e=" + String(episode));
     var cfg = settings();
     var maxTopics = optInt(cfg.maxTopics, 4, 1, 8);
     var maxStreams = optInt(cfg.maxStreams, 40, 5, 100);
@@ -578,7 +604,24 @@ async function getStreams(tmdbId, mediaType, season, episode) {
     log("title:", meta.title, meta.year, meta.tv ? "tv" : "movie", meta.aliasNorms.length ? "aliases: " + meta.aliasNorms.join(", ") : "");
 
     var domain = String(cfg.domain || DEFAULT_DOMAIN).replace(/\/+$/, "");
+    if (!/^https?:\/\//i.test(domain)) domain = DEFAULT_DOMAIN;
+
     var topics = await searchTopics(domain, meta, season, episode);
+    // A blocked domain gives no page at all. The other suffixes are tried in
+    // that case, because most of them redirect to the live site.
+    if (!topics.length && !PAGES_OK) {
+      log("the site gave no page on", domain, FAILS, "errors - trying other mirrors");
+      for (var md = 0; md < MIRRORS.length && md < 4; md++) {
+        if (MIRRORS[md] === domain) continue;
+        if (budgetLeft() < 10000) break;
+        var otherTopics = await searchTopics(MIRRORS[md], meta, season, episode);
+        if (otherTopics.length) {
+          domain = MIRRORS[md];
+          topics = otherTopics;
+          break;
+        }
+      }
+    }
     if (!topics.length) {
       log("no matching topic on", domain);
       return [];
@@ -690,7 +733,7 @@ async function getStreams(tmdbId, mediaType, season, episode) {
           name: nameBits.join("\n"),
           title: titleBits.join(" - "),
           description: descLines.join("\n"),
-          url: mg.url,
+          url: buildMagnet(mg.hash, fileName, mg.trackers, mg.bytes),
           infoHash: mg.hash,
           quality: quality,
           size: size,
