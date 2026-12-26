@@ -122,8 +122,10 @@ async function httpGet(url, referer) {
       opts.signal = AbortSignal.timeout(20000);
     }
   } catch (e) {}
+  var t0 = now();
   try {
     var res = await fetch(url, opts);
+    if (now() - t0 > 3000) log("slow page", now() - t0, "ms", url.slice(0, 120));
     if (!res || res.status === 0) return null;
     if (!res.ok) {
       FAILS++;

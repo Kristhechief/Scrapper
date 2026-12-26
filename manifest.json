@@ -1,6 +1,6 @@
 {
   "name": "1TamilMV",
-  "version": "1.5.4",
+  "version": "1.5.5",
   "description": "Tamil, Telugu, Hindi, Malayalam and Kannada movies and series, plus Hindi, Tamil, Telugu, English and Japanese anime",
   "author": "Freebuff",
   "scrapers": [
@@ -90,7 +90,7 @@
       "id": "tamil",
       "name": "Tamil",
       "description": "Torrent magnets taken from the 1tamilmv.de topic pages themselves, one card for each file the site posts",
-      "version": "1.5.4",
+      "version": "1.5.5",
       "author": "Freebuff",
       "supportedTypes": [
         "movie",
